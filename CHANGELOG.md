@@ -2,7 +2,7 @@
 
 All notable changes to Bonk! Model Prop-inator!, newest first.
 
-## 1.0 Beta 7
+## Unreleased
 
 - **Modes:** **File → Mode** picks **Propper** (the default: props compiled with studiomdl) or
   **Towns & Cities** (Lua pieces for Steventechno's Towns & Cities, until now the separate T&C
@@ -27,6 +27,31 @@ All notable changes to Bonk! Model Prop-inator!, newest first.
 - **Towns & Cities' own textures in the Texture Picker (T&C Edition):** a new **Towns & Cities** list
   shows the addon's textures by its folders, read straight from the addon. Painting with them copies
   and converts nothing: exports and the live link point the VMT at the game's own files.
+- **Beta 8 in Towns & Cities mode too:** importing stock textures from installed Steam games and
+  `.vpk` files (with Only the ones I choose), From Games in the Spawnlist Editor, and the Windows
+  build's path, Steam and Workshop tool handling now work in Towns & Cities mode as in Propper.
+
+## 1.0 Beta 8
+
+- **Stock Source content, straight from your games:** File → Import Source Textures… has a
+  **Steam Game** menu listing the Source games installed in any of your Steam libraries (native,
+  Flatpak or Snap Steam; Garry's Mod, Half-Life 2 and its episodes, Counter-Strike: Source, Team
+  Fortress 2, Portal, Left 4 Dead, source mods…). Bonk reads a game the way the engine mounts it,
+  from its gameinfo.txt: every `.vpk` and loose folder, first one wins. Games are only read.
+- **.vpk files** open there too (**File…**, along with `.gma`): any part of a split pak finds its
+  `_dir.vpk`. Picking a game's install folder (e.g. `Half-Life 2`) finds the game inside it.
+- **Only the ones I choose:** a material picker with a search box, a folder filter and a preview,
+  for taking a handful of stock textures out of a game's thousands.
+- **From Games** (Spawnlist Editor → Add Models, Advanced): stock models from an installed game (or a
+  `.vpk`), with a search box. They're drawn with their own textures (copied out to
+  `~/.local/share/bonk/game-models`); GMod keeps drawing their spawn icons itself, so the addon
+  doesn't override them.
+- The Flatpak is built on the KDE 6.10 runtime (6.8 is end-of-life and no longer builds).
+- Fixed: the "You are editing the collision model" banner (and other new text in the 3D view)
+  came out garbled once a textured model had been drawn.
+
+## 1.0 Beta 7
+
 - **Missing textures are found again:** a model moved to another project (or out of its own) kept
   only its textures' names, so it opened bare and re-importing didn't help (the images had to land
   under exactly the same name). Opening it now looks for them in your other projects and offers to

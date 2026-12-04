@@ -48,6 +48,11 @@ Cities mode's are the T&C Edition's (`bonk-tc`).
 If the main repository's `cpp/host.cpp` has moved on since `619a9e0`, keep its
 version and re-apply those three small changes; nothing else in it is needed.
 
+That is what was done when this tree joined `main`: Propper's files are `main`'s
+(Beta 8: Windows port, VPK and Steam game import) with those changes, and the
+Beta 8 changes were ported into `cpp/tc/host.cpp`, `cpp/tc/workshop.inc` and
+`cpp/tc/guide.inc` as well.
+
 ## What changed in Rust
 
 All of it is additive, and shared by both modes:

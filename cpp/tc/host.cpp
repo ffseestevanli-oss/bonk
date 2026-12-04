@@ -91,7 +91,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#ifndef _WIN32
 #include <sys/xattr.h>
+#endif
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -244,6 +246,10 @@ int bonk_vtf_info(const unsigned char *data, size_t len, int *out);
 const unsigned char *bonk_vtf_decode(const unsigned char *data, size_t len, int *w, int *h);
 const char *bonk_parse_vmt(const char *text);
 const char *bonk_clean_texture_path(const char *p);
+const char *bonk_source_games(const char *libraries);
+const char *bonk_game_title(const char *dir);
+const char *bonk_content_list(const char *path, const char *prefix);
+int bonk_content_extract_models(const char *path, const char *models, const char *dest);
 int bonk_tidy_groups();
 const char *bonk_hold_hint(int *out);
 void bonk_selection_options(int *out);
@@ -278,6 +284,16 @@ const char *bonk_selected_face_materials();
 #endif
 
 namespace {
+
+/// A path as the Rust side expects it: UTF-8 on Windows (Rust's std converts it
+/// to UTF-16), the locale's file name encoding elsewhere.
+inline QByteArray rustPath(const QString &p) {
+#ifdef _WIN32
+    return p.toUtf8();
+#else
+    return QFile::encodeName(p);
+#endif
+}
 
 const char *kAppName = "Bonk! Model Prop-Inator! T&C Edition";
 
@@ -683,7 +699,32 @@ struct SteamFind {
     QString gmodDir;    // .../steamapps/common/GarrysMod
     struct Proton { QString name, path; };
     std::vector<Proton> protons; // newest stable first
+#ifdef _WIN32
+    bool inFlatpak = false;
+    /// Windows runs studiomdl, gmad and gmpublish directly: no Proton.
+    static constexpr bool needsProton = false;
+
+    static std::vector<QString> roots() {
+        std::vector<QString> r;
+        // Steam records where it lives in the registry
+        for (const char *key : {"HKEY_CURRENT_USER\\Software\\Valve\\Steam", "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Valve\\Steam",
+                                "HKEY_LOCAL_MACHINE\\SOFTWARE\\Valve\\Steam"}) {
+            QSettings reg(QString::fromLatin1(key), QSettings::NativeFormat);
+            for (const char *v : {"SteamPath", "InstallPath"}) {
+                const QString p = QDir::fromNativeSeparators(reg.value(QString::fromLatin1(v)).toString());
+                if (!p.isEmpty()) r.push_back(p);
+            }
+        }
+        for (const char *env : {"ProgramFiles(x86)", "ProgramFiles"}) {
+            const QString pf = QDir::fromNativeSeparators(qEnvironmentVariable(env));
+            if (!pf.isEmpty()) r.push_back(pf + QStringLiteral("/Steam"));
+        }
+        r.push_back(QStringLiteral("C:/Program Files (x86)/Steam"));
+        return r;
+    }
+#else
     bool inFlatpak = QFileInfo::exists(QStringLiteral("/.flatpak-info"));
+    static constexpr bool needsProton = true;
 
     static std::vector<QString> roots() {
 #ifdef Q_OS_WIN
@@ -699,6 +740,7 @@ struct SteamFind {
                 h + QStringLiteral("/.var/app/com.valvesoftware.Steam/.local/share/Steam"),
                 h + QStringLiteral("/.var/app/com.valvesoftware.Steam/data/Steam")};
     }
+#endif
 
     static bool isGmod(const QString &gmod) { return !gmod.isEmpty() && QFileInfo::exists(gmod + QStringLiteral("/garrysmod")); }
 
@@ -773,11 +815,16 @@ struct SteamFind {
     QString addonsDir() const { return gmodDir.isEmpty() ? QString() : gmodDir + QStringLiteral("/garrysmod/addons"); }
 };
 
-/// A Linux path as a Windows program running under Proton / Wine sees it.
+/// A Linux path as a Windows program running under Proton / Wine sees it
+/// (on Windows itself: just the native path).
 QString winPath(const QString &p) {
+#ifdef _WIN32
+    return QDir::toNativeSeparators(QFileInfo(p).absoluteFilePath());
+#else
     QString w = QFileInfo(p).absoluteFilePath();
     w.replace(QLatin1Char('/'), QLatin1Char('\\'));
     return QStringLiteral("Z:") + w;
+#endif
 }
 
 /// Copy a folder's contents into another, replacing files. Returns files copied.
@@ -1130,6 +1177,7 @@ public:
         QObject::connect(exportAfter, &QCheckBox::toggled, this, [this](bool v) { if (!syncing) { p.exportAfterCompile = v; changed(); } });
 
         // Grid
+        if (!SteamFind::needsProton) gf->setRowVisible(proton, false); // Windows runs studiomdl directly
         auto *gridBox = new QGroupBox(QStringLiteral("Grid"));
         auto *gl = new QHBoxLayout(gridBox);
         grid = new QSlider(Qt::Horizontal);
@@ -5025,7 +5073,7 @@ public:
         QImage rgba = img.convertToFormat(QImage::Format_RGBA8888);
         MatProps p = MatProps::loadSidecar(e.file);
         int flags = (p.isNormalMap ? 1 : 0) | (p.transparency == 1 ? 2 : 0);
-        QByteArray path = QFile::encodeName(e.vtf.isEmpty() ? vtfPath(e.key) : e.vtf);
+        QByteArray path = rustPath(e.vtf.isEmpty() ? vtfPath(e.key) : e.vtf);
         if (p.frames > 1) {
             // an animation strip: one VTF frame per strip cell (AnimatedTexture)
             const int fh = rgba.height() / p.frames;
@@ -6677,7 +6725,7 @@ public:
             if (fbo.isValid() && fbo.bind()) {
                 QOpenGLFunctions *gl = v->context()->functions();
                 gl->glViewport(0, 0, sw, sh);
-                const QByteArray p = QFile::encodeName(bpmdl);
+                const QByteArray p = rustPath(bpmdl);
                 ThumbCam c = cam;
                 if (c.dist <= 0) c = fitCam(bpmdl, c, double(w) / h);
                 if (bonk_render_thumb(0, p.constData(), float(c.yaw), float(c.pitch), float(std::max(1.0, c.dist)), float(c.tx), float(c.ty), float(c.tz),
@@ -6752,7 +6800,7 @@ public:
             d.select(a.value(0).toInt(), a.value(1, QStringLiteral("-1")).toInt());
         }
         if (qEnvironmentVariableIsSet("BONK_SPAWNLIST_DROP")) d.devDrop(qEnvironmentVariable("BONK_SPAWNLIST_DROP"));
-        if (qEnvironmentVariableIsSet("BONK_SPAWNLIST_ADDONS")) d.devPickModels(); // developer aid: Add Models → From Addons
+        if (qEnvironmentVariableIsSet("BONK_SPAWNLIST_ADDONS") || qEnvironmentVariableIsSet("BONK_SPAWNLIST_GAME")) d.devPickModels(); // developer aid: Add Models → From Addons / Games
         if (qEnvironmentVariableIsSet("BONK_SPAWNLIST_TREEMOVE")) {
             const QStringList m = qEnvironmentVariable("BONK_SPAWNLIST_TREEMOVE").split(QLatin1Char(','));
             d.devTreeMove(m.value(0).toInt(), m.value(1).toInt(), m.value(2).toInt());
@@ -6843,7 +6891,7 @@ public:
     /// Ctrl+C / Ctrl+X: the selection goes on the system clipboard, so it can
     /// be pasted into another model, project or Bonk window.
     void copySelection(bool cut) {
-        const QByteArray src = project.isOpen() ? QFile::encodeName(project.texturesDir()) : QByteArray();
+        const QByteArray src = project.isOpen() ? rustPath(project.texturesDir()) : QByteArray();
         const QString text = QString::fromUtf8(bonk_copy(src.constData(), cut));
         if (!text.isEmpty()) {
             auto *md = new QMimeData;
@@ -6910,7 +6958,7 @@ public:
 
     /// Edit → Save Selection as Prefab… (and the Prefabs tab's button).
     void savePrefab() {
-        const QByteArray src = project.isOpen() ? QFile::encodeName(project.texturesDir()) : QByteArray();
+        const QByteArray src = project.isOpen() ? rustPath(project.texturesDir()) : QByteArray();
         QString text = QString::fromUtf8(bonk_prefab_text(src.constData()));
         if (text.isEmpty()) {
             statusBar()->showMessage(QStringLiteral("Select the brushes to save as a prefab first"), 4000);
@@ -7369,7 +7417,7 @@ public:
 
     bool loadFile(const QString &path) {
         if (path.endsWith(QStringLiteral(".bonkpj"), Qt::CaseInsensitive)) return openProjectFile(path);
-        QByteArray p = QFile::encodeName(path);
+        QByteArray p = rustPath(path);
         if (bonk_load(p.constData()) != 0) {
             QMessageBox::critical(this, QStringLiteral("Couldn't open model"), QString::fromUtf8(bonk_last_error()));
             return false;
@@ -7399,7 +7447,7 @@ public:
             QByteArray mp = project.defaultModelPath(QFileInfo(path).completeBaseName()).toUtf8();
             bonk_set_model_path(mp.constData());
         }
-        QByteArray p = QFile::encodeName(path);
+        QByteArray p = rustPath(path);
         if (bonk_save(p.constData()) != 0) {
             QMessageBox::critical(this, QStringLiteral("Couldn't save model"), QString::fromUtf8(bonk_last_error()));
             return false;
@@ -7512,12 +7560,14 @@ public:
         told.insert(abs);
         // where it really is, when the portal says (newer portals do)
         QString real;
+#ifndef _WIN32
         {
             char buf[4096];
             const QByteArray f = QFile::encodeName(abs);
             const ssize_t n = getxattr(f.constData(), "user.document-portal.host-path", buf, sizeof buf - 1);
             if (n > 0) real = QString::fromUtf8(buf, int(n)).trimmed();
         }
+#endif
         const QString where = real.isEmpty() ? QStringLiteral("outside your home folder") : QStringLiteral("in %1").arg(QFileInfo(real).absolutePath().toHtmlEscaped());
         const QString dir = real.isEmpty() ? QStringLiteral("/run/media") : QFileInfo(real).absolutePath().section(QLatin1Char('/'), 0, 3);
         const QString id = qEnvironmentVariableIsEmpty("FLATPAK_ID") ? QStringLiteral("io.github.ffseestevanli_oss.bonk") : qEnvironmentVariable("FLATPAK_ID");
@@ -8147,10 +8197,25 @@ public:
     void importSourceTextures() {
         if (!ensureProject()) return;
         MaterialSourceDialog d(this, modelMaterials(),
-                               QStringLiteral("Bring in Source materials (VMT + VTF) as project textures. Point at a <b>materials</b> folder "
-                                              "(e.g. sourcemods/hl2/materials), the addon folder above one, or a Workshop <b>.gma</b>."));
+                               QStringLiteral("Bring in Source materials (VMT + VTF) as project textures: the stock materials of a "
+                                              "<b>Steam game</b> you have installed (Garry's Mod, Half-Life 2, Counter-Strike: Source…), a <b>.vpk</b>, "
+                                              "a <b>materials</b> folder (or the addon folder above one), or a Workshop <b>.gma</b>."));
+        if (qEnvironmentVariableIsSet("BONK_SCREENSHOT") && qEnvironmentVariableIsSet("BONK_IMPORT_GAME")) { // developer aid: a game, a search
+            d.devChoose(qEnvironmentVariable("BONK_IMPORT_GAME"), qEnvironmentVariable("BONK_IMPORT_SEARCH"));
+            d.show();
+            for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            d.grab().save(qEnvironmentVariable("BONK_SCREENSHOT") + QStringLiteral(".importsource.png"));
+            MaterialPickerDialog pd(this, d.src, d.keys());
+            pd.show();
+            for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            pd.devPick(qEnvironmentVariable("BONK_IMPORT_SEARCH"));
+            for (int i = 0; i < 5; ++i) QApplication::processEvents();
+            pd.grab().save(qEnvironmentVariable("BONK_SCREENSHOT") + QStringLiteral(".choosematerials.png"));
+            runSourceImport(d.src, d.keys(), false);
+            return;
+        }
         if (d.exec() != QDialog::Accepted) return;
-        runSourceImport(d.src, modelMaterials(), d.importEverything());
+        runSourceImport(d.src, d.keys(), d.importEverything());
     }
 
     /// File → Import VMF…
@@ -8162,7 +8227,7 @@ public:
         }
         QSettings().setValue("import/vmfDir", QFileInfo(path).absolutePath());
         // what's in it
-        const QStringList lines = QString::fromUtf8(bonk_vmf_scan(QFile::encodeName(path).constData())).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        const QStringList lines = QString::fromUtf8(bonk_vmf_scan(rustPath(path).constData())).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
         int solids = 0;
         QList<std::tuple<int, int, QString>> visgroups;
         int mats = 0;
@@ -8207,7 +8272,7 @@ public:
             if (vd.exec() != QDialog::Accepted) return;
             skip = vd.skipped();
         }
-        if (bonk_vmf_import(QFile::encodeName(path).constData(), skip.toUtf8().constData()) != 0) {
+        if (bonk_vmf_import(rustPath(path).constData(), skip.toUtf8().constData()) != 0) {
             QMessageBox::critical(this, QStringLiteral("Import VMF"), QString::fromUtf8(bonk_last_error()));
             return;
         }
@@ -8255,9 +8320,9 @@ public:
                         runSourceImport(src, used, qEnvironmentVariable("BONK_IMPORT_ALL") == QStringLiteral("1"));
                 } else if (!qEnvironmentVariableIsSet("BONK_ASSUME_YES")) {
                     MaterialSourceDialog d(this, used,
-                                           QStringLiteral("Where are this map's materials? Point at the <b>materials</b> folder it used "
-                                                          "(e.g. sourcemods/hl2/materials), the addon folder above one, or a Workshop <b>.gma</b>."));
-                    if (d.exec() == QDialog::Accepted) runSourceImport(d.src, used, d.importEverything());
+                                           QStringLiteral("Where are this map's materials? Pick the <b>Steam game</b> it was made for, "
+                                                          "or point at the <b>materials</b> folder it used, the addon folder above one, a <b>.vpk</b> or a Workshop <b>.gma</b>."));
+                    if (d.exec() == QDialog::Accepted) runSourceImport(d.src, d.keys(), d.importEverything());
                 }
             }
             QString dest = project.modelsDir() + QLatin1Char('/') + stem + QStringLiteral(".bpmdl");
@@ -8475,7 +8540,7 @@ public:
         int out[7] = {0};
         const QByteArray idB = id.toUtf8(), nameB = PieceSettings::current().name.toUtf8(), stemB = modelStem().toUtf8(), vdB = vmtDir.toUtf8(),
                          clB = clear.join(QLatin1Char('\n')).toUtf8(), coB = colors.join(QLatin1Char('\n')).toUtf8(),
-                         fiB = finishes.join(QLatin1Char('\n')).toUtf8(), lpB = QFile::encodeName(addon + QLatin1Char('/') + luaRel);
+                         fiB = finishes.join(QLatin1Char('\n')).toUtf8(), lpB = rustPath(addon + QLatin1Char('/') + luaRel);
         QString pretty = modelStem();
         pretty.replace(QLatin1Char('_'), QLatin1Char(' '));
         if (!pretty.isEmpty()) pretty[0] = pretty[0].toUpper();
@@ -9304,7 +9369,7 @@ public:
                 return;
             }
             link.gmod = sf.gmodDir + QStringLiteral("/garrysmod");
-            const QByteArray ad = QFile::encodeName(link.gmod + QStringLiteral("/addons/sthc_bonk_link"));
+            const QByteArray ad = rustPath(link.gmod + QStringLiteral("/addons/sthc_bonk_link"));
             const int r = bonk_link_install(ad.constData());
             if (r < 0) {
                 link.action->setChecked(false);
@@ -9484,7 +9549,7 @@ public:
         if (!pretty.isEmpty()) pretty[0] = pretty[0].toUpper();
         const QString name = PieceSettings::current().name.isEmpty() ? pretty : PieceSettings::current().name;
         const QByteArray idB = id.toUtf8(), nameB = name.toUtf8(), vdB = vmtDir.toUtf8(), clB = clear.join(QLatin1Char('\n')).toUtf8(),
-                         coB = colors.join(QLatin1Char('\n')).toUtf8(), fiB = finishes.join(QLatin1Char('\n')).toUtf8(), lpB = QFile::encodeName(tmp);
+                         coB = colors.join(QLatin1Char('\n')).toUtf8(), fiB = finishes.join(QLatin1Char('\n')).toUtf8(), lpB = rustPath(tmp);
         int out[7] = {0};
         bonk_set_simplify_detail(float(prefs.simplifyDetail));
         const int phys = bonk_collision_pieces() > 0 ? 0 : 1; // no collision layer yet: the visual brushes stand in
@@ -10254,7 +10319,7 @@ MainWindow::MainWindow() {
     pickerDock = dock(QStringLiteral("Texture Picker"), "texturePicker", pickerScroll);
     layersDock = dock(QStringLiteral("Layers"), "layers", layers);
     {
-        const QByteArray d = QFile::encodeName(tcPrefabDir());
+        const QByteArray d = rustPath(tcPrefabDir());
         bonk_tc_prefabs_install(d.constData()); // the Towns & Cities windows and doors
     }
     prefabs = new PrefabsPane;
@@ -10899,7 +10964,7 @@ static int runSpawnlistCreator(QString arg) {
                 ctx.functions()->glViewport(0, 0, sw, sh);
                 ThumbCam c = cam;
                 if (c.dist <= 0) c = fitCam(src, c, double(w) / h);
-                const QByteArray p = QFile::encodeName(src);
+                const QByteArray p = rustPath(src);
                 if (bonk_render_thumb(0, p.constData(), float(c.yaw), float(c.pitch), float(std::max(1.0, c.dist)), float(c.tx), float(c.ty), float(c.tz),
                                       float(c.fov), sw, sh) == 0)
                     out = fbo.toImage(true).convertToFormat(QImage::Format_ARGB32);
@@ -10934,7 +10999,11 @@ static int runSpawnlistCreator(QString arg) {
 
 extern "C" int bonk_qt_run_tc(int *argc, char **argv) {
     bonk_set_tc_mode(1); // the front arrow, the Towns & Cities grid
+#ifdef _WIN32
+    for (int sig : {SIGSEGV, SIGABRT, SIGFPE, SIGILL}) signal(sig, onFatalSignal);
+#else
     for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) signal(sig, onFatalSignal);
+#endif
     // Mouselook needs cursor warping, which native Wayland does not allow for
     // ordinary windows. Under a Wayland session (e.g. Plasma 6) run through
     // XWayland unless the user picked a platform or set BONK_WAYLAND=1.
@@ -11141,6 +11210,7 @@ extern "C" int bonk_qt_run_tc(int *argc, char **argv) {
                             if (pf.name == a.value(1)) w.dropPrefab(pf.file, a.value(2, QStringLiteral("-1")).toInt(), QPointF(a.value(3).toDouble(), a.value(4).toDouble()));
                 }
                 else if (c == QStringLiteral("spawnlist")) w.openSpawnlists();
+                else if (c == QStringLiteral("importsource")) w.importSourceTextures(); // with BONK_IMPORT_GAME / BONK_IMPORT_SEARCH
                 else if (c == QStringLiteral("spawnwrite")) w.writeSpawnlistQuiet();
                 else if (c == QStringLiteral("coldlg")) { auto *d = new CollisionDialog(&w, w.prefs.simplifyDetail, false, w.prefs.advanced); d->setAttribute(Qt::WA_DeleteOnClose); d->show(); }
                 else if (c.startsWith(QStringLiteral("anim:"))) w.importAnimation(c.mid(5).split(QLatin1Char('|')));
