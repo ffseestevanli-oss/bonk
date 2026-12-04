@@ -4,6 +4,29 @@ All notable changes to Bonk! Model Prop-inator!, newest first.
 
 ## 1.0 Beta 7
 
+- **Modes:** **File → Mode** picks **Propper** (the default: props compiled with studiomdl) or
+  **Towns & Cities** (Lua pieces for Steventechno's Towns & Cities, until now the separate T&C
+  Edition). Bonk closes and opens again in the mode you pick, with the same model. Each mode keeps its
+  own settings and look; entries below marked *(T&C Edition)* are in Towns & Cities mode.
+- **Wireframes never vanish in the 2D views:** a brush whose color is too close to the background
+  (a black brush on the dark grid) is drawn lighter or darker until it stands out, and the ghosted
+  visual model stays readable while you edit collision.
+- **The held cursor can't escape:** while you hold G / S / R / Shift or pan, the real cursor is hidden
+  and a stand-in is drawn where it was, so a fast move can't carry it out of the window; mouselook
+  pulls a fast-moving cursor back at once instead of waiting.
+- **Towns & Cities windows and doors as prefabs (T&C Edition):** the Prefabs tab has a built-in
+  **Towns & Cities** section with all 52 of the game's doors and windows as brushes, made from the
+  addon's own measurements: frames, sills, glazing bars, glass, door leaves with knobs and real glass
+  panes, the sliding glass doors and the garage door. Drop one into a building and it's part of the
+  model; its textures come along into the project's `towns_cities` folder.
+- **Bonk's grid is the game's grid (T&C Edition):** Model Properties has **Line up with the lot grid**
+  (on for Build → Cities pieces). The piece's origin lands on the game's 64-unit grid, so what sits
+  on a 64 line in Bonk sits on a grid line in Towns & Cities, whichever way the piece is turned.
+  Before, the game centred the piece's outer edges on its furniture grid, so a building could sit
+  half a tile off.
+- **Towns & Cities' own textures in the Texture Picker (T&C Edition):** a new **Towns & Cities** list
+  shows the addon's textures by its folders, read straight from the addon. Painting with them copies
+  and converts nothing: exports and the live link point the VMT at the game's own files.
 - **Missing textures are found again:** a model moved to another project (or out of its own) kept
   only its textures' names, so it opened bare and re-importing didn't help (the images had to land
   under exactly the same name). Opening it now looks for them in your other projects and offers to

@@ -23,6 +23,21 @@ Linux PC is now your workstation!*
 
 ---
 
+
+## Two modes
+
+Bonk has two modes, picked in **File → Mode** (Bonk closes and opens again in the mode you pick):
+
+- **Propper** (the default): props for Garry's Mod. Models compile to `.mdl` with Garry's Mod's own
+  studiomdl, with skins, bodygroups, LODs, collision and a spawnlist. Everything below is about this mode.
+- **Towns & Cities**: pieces for Steventechno's Towns & Cities. Models export as Lua pieces (no
+  studiomdl), with a live link to a running game, the game's own textures in the Texture Picker, and
+  its windows and doors as prefabs. See [docs/TOWNS_AND_CITIES.md](docs/TOWNS_AND_CITIES.md).
+
+Each mode keeps its own settings and look. A model opens in either; one painted with Towns & Cities'
+own textures asks where they are when it's opened in Propper mode. To start in a mode once without
+changing the choice, run Bonk with `BONK_MODE=propper` or `BONK_MODE=tc`.
+
 ## What it does
 
 Bonk is for making Garry's Mod props the way you'd build them in Hammer, without Windows, a VM,

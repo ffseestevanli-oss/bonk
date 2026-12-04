@@ -1,0 +1,6 @@
+{
+	"title": "STHC Bonk Link",
+	"type": "tool",
+	"tags": [ "build" ],
+	"ignore": [ "*.md" ]
+}

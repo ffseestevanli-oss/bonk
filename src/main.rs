@@ -13,11 +13,14 @@ mod export;
 mod geom;
 mod gl;
 mod io;
+mod link;
 mod math;
 mod mdl;
 mod overlap;
 mod render;
 mod shapes;
+mod sthc;
+mod tcfabs;
 mod tex;
 mod texstore;
 mod vtf;
@@ -209,6 +212,63 @@ pub extern "C" fn bonk_last_error() -> *const c_char {
     LAST_ERROR.with(|l| l.borrow().as_ptr())
 }
 
+/// Bonk Link: install the companion addon into `dir`. 1 fresh install (restart GMod once), 0 updated, -1 failed.
+#[no_mangle]
+pub extern "C" fn bonk_link_install(dir: *const c_char) -> c_int {
+    let Some(d) = path_arg(dir) else { return -1 };
+    match link::install(std::path::Path::new(&d)) {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(e) => {
+            set_error(&format!("couldn't install STHC Bonk Link: {e}"));
+            -1
+        }
+    }
+}
+
+/// File → Mode: Towns & Cities mode on or off (off: Propper, the default).
+#[no_mangle]
+pub extern "C" fn bonk_set_tc_mode(on: c_int) {
+    sthc::set_tc_mode(on != 0);
+}
+
+/// The built-in Towns & Cities prefabs (windows and doors): write them into `dir`
+/// unless they're there already. 1 written, 0 up to date, -1 failed.
+#[no_mangle]
+pub extern "C" fn bonk_tc_prefabs_install(dir: *const c_char) -> c_int {
+    let Some(d) = path_arg(dir) else { return -1 };
+    match tcfabs::install(std::path::Path::new(&d)) {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(e) => {
+            set_error(&format!("couldn't write the Towns & Cities prefabs: {e}"));
+            -1
+        }
+    }
+}
+
+/// Bonk Link: the piece table from an exported piece file, with its live icon. Null if there's none.
+#[no_mangle]
+pub extern "C" fn bonk_link_literal(lua_file: *const c_char, icon: *const c_char) -> *const c_char {
+    let Some(f) = path_arg(lua_file) else { return std::ptr::null() };
+    let Ok(text) = std::fs::read_to_string(&f) else { return std::ptr::null() };
+    match link::literal(&text, &path_arg(icon).unwrap_or_default()) {
+        Some(l) => ret_str(l),
+        None => std::ptr::null(),
+    }
+}
+
+/// A fingerprint of the whole model as it would be saved: changes with any edit.
+#[no_mangle]
+pub extern "C" fn bonk_doc_fingerprint() -> u64 {
+    use std::hash::{Hash, Hasher};
+    with_ed(|ed| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        io::write(ed).hash(&mut h);
+        h.finish()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn bonk_is_dirty() -> c_int {
     with_ed(|ed| ed.doc.dirty as c_int)
@@ -384,10 +444,20 @@ pub extern "C" fn bonk_select_ids(ids: *const c_char) -> u32 {
     })
 }
 
-/// What the Entity tool places: 0 mannequin, 1 car.
+/// What the Entity tool places: 0 mannequin, 1 car, 2 reference walls.
 #[no_mangle]
 pub extern "C" fn bonk_place_kind() -> c_int {
-    with_ed(|ed| (ed.place == doc::Entity::Car) as c_int)
+    with_ed(|ed| match ed.place {
+        doc::Entity::Mannequin => 0,
+        doc::Entity::Car => 1,
+        doc::Entity::Wall => 2,
+    })
+}
+
+/// Measurement Buddies → Grid: the Towns & Cities grid is showing.
+#[no_mangle]
+pub extern "C" fn bonk_show_tc_grid() -> c_int {
+    with_ed(|ed| ed.show_tc_grid as c_int)
 }
 
 /// The group the selection is exactly (0 if none), for the Layers pane to
@@ -579,6 +649,21 @@ pub extern "C" fn bonk_preview_fit(skin: c_int, choices: *const c_char, lod: c_i
     let Some((t, dist)) = thumb_fit(&pts, yaw, pitch, fov, aspect) else { return -1 };
     if !out.is_null() {
         unsafe { std::ptr::copy_nonoverlapping([t.x, t.y, t.z, dist].as_ptr(), out, 4) };
+    }
+    0
+}
+
+/// Piece Properties: the model's size as exported (x deep, y wide, z tall), for its
+/// footprint readout. Returns 0, or -1 when nothing is drawn yet.
+#[no_mangle]
+pub extern "C" fn bonk_tc_size(out: *mut f32) -> c_int {
+    let d = preview_doc(0, std::ptr::null(), 0);
+    let mut it = d.brushes.iter().flat_map(|b| b.faces.iter().filter(|f| f.material != geom::NODRAW).flat_map(move |f| f.idx.iter().map(move |&i| b.verts[i])));
+    let Some(first) = it.next() else { return -1 };
+    let (lo, hi) = it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
+    let s = hi - lo;
+    if !out.is_null() {
+        unsafe { std::ptr::copy_nonoverlapping([s.x, s.y, s.z].as_ptr(), out, 3) };
     }
     0
 }
@@ -1442,6 +1527,138 @@ pub extern "C" fn bonk_set_model_path(path: *const c_char) {
             ed.doc.dirty = true;
         }
     });
+}
+
+// ------------------------------------------------------------------ Towns & Cities
+
+/// The model's T&C piece settings, one line (sthc::Piece::serialize).
+#[no_mangle]
+pub extern "C" fn bonk_tc_piece() -> *const c_char {
+    let s = with_ed(|ed| ed.doc.piece.serialize());
+    ret_str(s)
+}
+
+#[no_mangle]
+pub extern "C" fn bonk_set_tc_piece(text: *const c_char) {
+    let p = sthc::Piece::parse(&path_arg(text).unwrap_or_default());
+    with_ed(|ed| {
+        if ed.doc.piece != p {
+            ed.doc.piece = p;
+            ed.doc.dirty = true;
+        }
+    });
+}
+
+/// "id\tname" lines: the Furnish rooms, the physics materials ("prop\t<name>")
+/// and the finishes colours can use ("finish\t<key>\t<name>").
+#[no_mangle]
+pub extern "C" fn bonk_tc_choices() -> *const c_char {
+    let mut o = String::new();
+    for (id, n) in sthc::CATEGORIES {
+        o += &format!("cat\t{id}\t{n}\n");
+    }
+    for (id, n) in sthc::CITY_CATEGORIES {
+        o += &format!("city\t{id}\t{n}\n");
+    }
+    for p in sthc::PROPS {
+        o += &format!("prop\t{p}\n");
+    }
+    for (k, n) in sthc::FINISHES {
+        o += &format!("finish\t{k}\t{n}\n");
+    }
+    ret_str(o)
+}
+
+/// The piece id for a project and model name (bk_<project>_<model>).
+#[no_mangle]
+pub extern "C" fn bonk_tc_piece_id(project: *const c_char, model: *const c_char) -> *const c_char {
+    ret_str(sthc::piece_id(&path_arg(project).unwrap_or_default(), &path_arg(model).unwrap_or_default()))
+}
+
+/// A material's file name in the piece's VMT folder.
+#[no_mangle]
+pub extern "C" fn bonk_tc_flat(key: *const c_char) -> *const c_char {
+    ret_str(sthc::flat(&path_arg(key).unwrap_or_default()))
+}
+
+/// The colour a material key stands for (colors/<hex>): 1 and rgb in out, else 0.
+#[no_mangle]
+pub extern "C" fn bonk_tc_color_of(key: *const c_char, out: *mut c_int) -> c_int {
+    match sthc::color_of(&path_arg(key).unwrap_or_default()) {
+        Some(c) => {
+            if !out.is_null() {
+                let v = [c[0] as c_int, c[1] as c_int, c[2] as c_int];
+                unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out, 3) };
+            }
+            1
+        }
+        None => 0,
+    }
+}
+
+/// Write the model as a T&C piece (Lua) to `lua_path`.
+/// clear: see-through material keys, one per line; colors: "key\t#rrggbb"
+/// lines for colour swatches renamed away from colors/<hex>; finishes:
+/// "key\tfinish" lines. phys_mode: 0 collision layers, 1 the visual brushes,
+/// 2 simplified from them, -1 none.
+/// out = [triangles, faces, collision pieces, too-thin pieces left out, footprint w, d, untextured faces].
+/// Returns the material keys that need a VMT, one per line, or null (bonk_last_error).
+#[no_mangle]
+pub extern "C" fn bonk_tc_export(
+    id: *const c_char,
+    name: *const c_char,
+    vmt_dir: *const c_char,
+    clear: *const c_char,
+    colors: *const c_char,
+    finishes: *const c_char,
+    phys_mode: c_int,
+    detail: f32,
+    lua_path: *const c_char,
+    out: *mut c_int,
+) -> *const c_char {
+    let lines = |p: *const c_char| -> Vec<String> {
+        path_arg(p).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+    };
+    let pairs = |p: *const c_char| -> Vec<(String, String)> {
+        lines(p).iter().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.trim().to_string(), b.trim().to_string())).collect()
+    };
+    let (Some(id), Some(lp)) = (path_arg(id), path_arg(lua_path)) else {
+        set_error("no piece id or file");
+        return std::ptr::null();
+    };
+    let name = path_arg(name).unwrap_or_default();
+    let vmt_dir = path_arg(vmt_dir).unwrap_or_default();
+    let clear = lines(clear);
+    let colors: Vec<(String, [u8; 3])> = pairs(colors)
+        .into_iter()
+        .filter_map(|(k, h)| {
+            let h = h.trim_start_matches('#');
+            let p = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
+            Some((k, [p(0)?, p(2)?, p(4)?]))
+        })
+        .collect();
+    let finishes = pairs(finishes);
+    let inp = sthc::ExportInput { id: &id, name: &name, vmt_dir: &vmt_dir, clear: &clear, phys_mode, detail, colors: &colors, finishes: &finishes };
+    let r = with_ed(|ed| sthc::export(ed, &inp));
+    let o = match r {
+        Ok(o) => o,
+        Err(e) => {
+            set_error(&e);
+            return std::ptr::null();
+        }
+    };
+    if let Some(dir) = std::path::Path::new(&lp).parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&lp, &o.lua) {
+        set_error(&format!("couldn't write {lp}: {e}"));
+        return std::ptr::null();
+    }
+    if !out.is_null() {
+        let v = [o.tris as c_int, o.faces as c_int, o.hulls as c_int, o.thin as c_int, o.fp.0 as c_int, o.fp.1 as c_int, o.untextured as c_int];
+        unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out, 7) };
+    }
+    ret_str(o.materials.join("\n"))
 }
 
 #[no_mangle]

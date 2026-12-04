@@ -435,6 +435,19 @@ QList<GuidePage> guidePages(bool hammer) {
         p.see = {QStringLiteral("groups"), QStringLiteral("face"), QStringLiteral("compiling")};
     }
     {
+        GuidePage &p = page(QStringLiteral("modes"), GD, QStringLiteral("Modes: Propper and Towns & Cities"),
+                            QStringLiteral("mode modes propper towns cities t&c tc edition switch studiomdl lua piece"));
+        p.html = QStringLiteral("<p>Bonk has two modes, picked in <b>File → Mode</b>:</p>"
+                                "<ul><li><b>Propper</b> (the default): props for Garry's Mod, compiled to .mdl with studiomdl.</li>"
+                                "<li><b>Towns &amp; Cities</b>: pieces for Steventechno's Towns &amp; Cities, exported as Lua, with a live "
+                                "link to the game, the game's own textures and its windows and doors as prefabs.</li></ul>"
+                                "<p>Picking the other mode closes Bonk and opens it again in that mode, with the same model (you're asked "
+                                "about unsaved changes first). Each mode keeps its own settings and look. This guide describes the mode "
+                                "you're in: <b>%1</b>.</p>"
+                                "<p>A model opens in either mode. One painted with Towns &amp; Cities' own textures asks where they are "
+                                "when it's opened in Propper mode, because those are read from the game addon.</p>").arg(QStringLiteral("Propper"));
+    }
+    {
         GuidePage &p = page(QStringLiteral("prefabs"), GD, QStringLiteral("Prefabs"),
                             QStringLiteral("prefab prefabs reuse library furniture save selection drop drag place keep height floor shared project"));
         p.html = QStringLiteral("<p>A prefab is a set of brushes you've saved to use again: a window, a shelf, a whole room. Select the "

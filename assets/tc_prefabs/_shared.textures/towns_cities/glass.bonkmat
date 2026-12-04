@@ -1,0 +1,13 @@
+// Bonk! material properties for glass.png
+"BonkMaterial"
+{
+	"surfaceprop" "glass"
+	"transparency" "2"
+	"nocull" "1"
+	"envmap" "1"
+	"envtint" "0.3"
+	"phong" "1"
+	"phongboost" "3"
+	"phongexp" "90"
+	"preset" "glass"
+}

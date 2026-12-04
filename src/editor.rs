@@ -203,6 +203,12 @@ enum Drag {
     BisectNew { view: usize, start: (f32, f32), start_px: (f32, f32), ctrl: bool },
     /// Bisect tool: dragging one end of the cut line
     BisectEnd { view: usize, which: usize },
+    /// Walls buddy: drawing reference walls from `start` (top view): one wall,
+    /// or with Shift held a room (four walls round the dragged rectangle)
+    WallDraw { view: usize, ids: Vec<u32>, start: (f32, f32) },
+    /// Walls buddy: right-drag (or Ctrl+drag) deletes walls along the line, or
+    /// with Shift round a room outline; a click deletes the wall under it
+    WallErase { view: usize, start: (f32, f32), at: (f32, f32), start_px: (f32, f32) },
     /// Middle-drag in 3D: turntable orbit around `pivot`
     Orbit { last: (f32, f32), pivot: V3, dist: f32 },
     /// Shift+middle-drag in 3D: pan, `dist` sets the speed
@@ -378,6 +384,10 @@ pub mod cmd {
     /// Edit → Join Brushes (Hull) / (Exact)
     pub const JOIN_HULL: i32 = 42;
     pub const JOIN_EXACT: i32 = 43;
+    /// Measurement Buddies → Walls: draw reference walls T&C style (top view)
+    pub const TOOL_WALL: i32 = 44;
+    /// Measurement Buddies → Grid: show the Towns & Cities grid (64 cells, 32 fine)
+    pub const TOGGLE_TC_GRID: i32 = 45;
 }
 
 #[derive(Default)]
@@ -452,6 +462,8 @@ pub struct Editor {
     pub show_entities: bool,
     /// Entity the Entity tool places
     pub place: Entity,
+    /// Measurement Buddies → Grid: draw the Towns & Cities grid at the origin
+    pub show_tc_grid: bool,
     /// Selected faces in the Face tool: (brush id, face index)
     pub fsel: Vec<(u32, usize)>,
     /// Material the texture picker has selected (right-click in the Face tool applies it)
@@ -525,6 +537,8 @@ pub struct Editor {
     pub orbit_pivot: Option<V3>,
     /// Transient status message (e.g. why a vertex move was refused)
     pub message: Option<String>,
+    /// Walls buddy: the lines a right-drag will delete (drawn red in the top view)
+    pub wall_erase: Vec<((f32, f32), (f32, f32))>,
     /// Extents used for the depth axis when drawing a new box in a 2D view
     work: (V3, V3),
     drag: Option<Drag>,
@@ -568,6 +582,7 @@ impl Editor {
             cfg: Config::default(),
             show_entities: true,
             place: Entity::Mannequin,
+            show_tc_grid: false,
             fsel: Vec::new(),
             current_material: geom::NODRAW.to_string(),
             src_face: None,
@@ -609,6 +624,7 @@ impl Editor {
             message: None,
             work: (v3(0.0, 0.0, 0.0), v3(64.0, 64.0, 64.0)),
             drag: None,
+            wall_erase: Vec::new(),
             keys: Keys::default(),
             walk: None,
             walk_solids: Vec::new(),
@@ -633,6 +649,198 @@ impl Editor {
             self.views[id - 1].w = w.max(1.0);
             self.views[id - 1].h = h.max(1.0);
         }
+    }
+
+    /// A wall end: on a Towns & Cities cell line through the origin (Alt: the editor grid).
+    fn wall_snap(&self, v: f32, axis: usize) -> f32 {
+        if self.free {
+            return self.snap(v);
+        }
+        let o = self.active_origin().get(axis);
+        o + ((v - o) / crate::doc::TC_CELL).round() * crate::doc::TC_CELL
+    }
+
+    /// Length and facing of a wall drawn from `a` toward `b`: straight or at
+    /// 45°, whole cells long (corner to corner on a diagonal), as T&C draws them.
+    fn wall_shape(&self, a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        if dx.abs() < 1e-3 && dy.abs() < 1e-3 {
+            return (0.0, 0.0);
+        }
+        let yaw = ((dy.atan2(dx).to_degrees() / 45.0).round() * 45.0).rem_euclid(360.0);
+        let (sn, cs) = yaw.to_radians().sin_cos();
+        let along = dx * cs + dy * sn;
+        let diag = (yaw / 45.0).round() as i32 % 2 == 1;
+        let step = if self.free { self.grid.max(1.0) } else { crate::doc::TC_CELL } * if diag { std::f32::consts::SQRT_2 } else { 1.0 };
+        ((along / step).round().max(0.0) * step, yaw)
+    }
+
+    /// A new zero-length reference wall at `start`.
+    fn new_wall(&mut self, start: (f32, f32)) -> u32 {
+        let z = self.active_origin().z;
+        let wid = self.doc.add_entity(Entity::Wall, v3(start.0, start.1, z));
+        if let Some(b) = self.doc.brush_mut(wid) {
+            b.rot[0] = 0.0;
+            b.place_entity(v3(start.0, start.1, z));
+        }
+        wid
+    }
+
+    /// Lay wall `wid` from `a`, `len` long, facing `yaw`.
+    fn set_wall(&mut self, wid: u32, a: (f32, f32), len: f32, yaw: f32) {
+        let (sn, cs) = yaw.to_radians().sin_cos();
+        let z = self.active_origin().z;
+        if let Some(b) = self.doc.brush_mut(wid) {
+            b.rot[0] = len.max(0.0);
+            b.rot[2] = yaw;
+            b.place_entity(v3(a.0 + cs * len * 0.5, a.1 + sn * len * 0.5, z));
+        }
+    }
+
+    /// The opposite corner of a room dragged from `start` to the mouse at `at`.
+    fn room_corner(&self, _start: (f32, f32), at: (f32, f32)) -> (f32, f32) {
+        (self.wall_snap(at.0, 0), self.wall_snap(at.1, 1))
+    }
+
+    /// Follow the mouse while drawing: one wall, or a room while Shift is held (as in T&C).
+    fn wall_draw_update(&mut self, ids: &mut Vec<u32>, start: (f32, f32), at: (f32, f32)) {
+        if self.shift {
+            while ids.len() < 4 {
+                let w = self.new_wall(start);
+                ids.push(w);
+            }
+            let c = self.room_corner(start, at);
+            let (w, h) = ((c.0 - start.0).abs(), (c.1 - start.1).abs());
+            let (x0, y0, x1, y1) = (start.0.min(c.0), start.1.min(c.1), start.0.max(c.0), start.1.max(c.1));
+            if w > 0.0 && h > 0.0 {
+                self.set_wall(ids[0], (x0, y0), w, 0.0);
+                self.set_wall(ids[1], (x1, y0), h, 90.0);
+                self.set_wall(ids[2], (x0, y1), w, 0.0);
+                self.set_wall(ids[3], (x0, y0), h, 90.0);
+                self.message = Some(format!("Room {} × {} cells ({} × {} units)", fmt_num(w / crate::doc::TC_CELL), fmt_num(h / crate::doc::TC_CELL), fmt_num(w), fmt_num(h)));
+            } else {
+                // flat: just the one line
+                self.set_wall(ids[0], (x0, y0), w.max(h), if w > 0.0 { 0.0 } else { 90.0 });
+                for &i in &ids[1..] {
+                    self.set_wall(i, start, 0.0, 0.0);
+                }
+            }
+        } else {
+            for &i in ids.iter().skip(1) {
+                self.set_wall(i, start, 0.0, 0.0);
+            }
+            let (len, yaw) = self.wall_shape(start, at);
+            self.set_wall(ids[0], start, len, yaw);
+            if len > 0.0 {
+                self.message = Some(wall_note(len, yaw));
+            }
+        }
+    }
+
+    fn wall_erase_press(&mut self, id: usize, x: f32, y: f32) -> u32 {
+        if self.view(id).kind != ViewKind::Top {
+            self.message = Some("Delete walls in the top view: right-drag along them, or right-click one".into());
+            return flags::ALL;
+        }
+        let at = self.view(id).to_world(x, y);
+        let start = (self.wall_snap(at.0, 0), self.wall_snap(at.1, 1));
+        self.doc.checkpoint();
+        self.wall_erase.clear();
+        self.drag = Some(Drag::WallErase { view: id, start, at, start_px: (x, y) });
+        flags::ALL
+    }
+
+    /// The lines a delete-drag covers: along the drag, or a room outline with Shift.
+    fn wall_erase_lines(&self, start: (f32, f32), at: (f32, f32)) -> Vec<((f32, f32), (f32, f32))> {
+        if self.shift {
+            let c = self.room_corner(start, at);
+            let (x0, y0, x1, y1) = (start.0.min(c.0), start.1.min(c.1), start.0.max(c.0), start.1.max(c.1));
+            return vec![((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x0, y1), (x1, y1)), ((x0, y0), (x0, y1))];
+        }
+        let (len, yaw) = self.wall_shape(start, at);
+        let (sn, cs) = yaw.to_radians().sin_cos();
+        vec![(start, (start.0 + cs * len, start.1 + sn * len))]
+    }
+
+    /// A wall's two ends (its centre line), length and facing.
+    fn wall_ends(b: &Brush) -> ((f32, f32), (f32, f32)) {
+        let c = b.base();
+        let (sn, cs) = b.rot[2].to_radians().sin_cos();
+        let h = b.rot[0] * 0.5;
+        ((c.x - cs * h, c.y - sn * h), (c.x + cs * h, c.y + sn * h))
+    }
+
+    /// The visible wall nearest `p` within `reach`.
+    fn wall_under(&self, p: (f32, f32), reach: f32) -> Option<u32> {
+        let mut best: Option<(f32, u32)> = None;
+        for b in self.doc.brushes.iter().filter(|b| b.entity == Some(Entity::Wall) && self.doc.layer_visible(b) && self.show_entities) {
+            let (a, e) = Self::wall_ends(b);
+            let (dx, dy) = (e.0 - a.0, e.1 - a.1);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            let d = (p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t);
+            if d <= reach && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, b.id));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// Delete the parts of walls that lie along `lines`, as T&C's delete-drag does:
+    /// a wall partly covered is shortened, or split in two. Returns walls touched.
+    fn erase_walls(&mut self, lines: &[((f32, f32), (f32, f32))]) -> usize {
+        let mut touched = std::collections::BTreeSet::new();
+        for &(la, lb) in lines {
+            let (ldx, ldy) = (lb.0 - la.0, lb.1 - la.1);
+            let ll = ldx.hypot(ldy);
+            if ll < 0.5 {
+                continue;
+            }
+            let ids: Vec<u32> = self.doc.brushes.iter().filter(|b| b.entity == Some(Entity::Wall) && self.doc.layer_visible(b) && self.show_entities).map(|b| b.id).collect();
+            for wid in ids {
+                let Some(b) = self.doc.brush(wid) else { continue };
+                let (a, e) = Self::wall_ends(b);
+                let (len, yaw) = (b.rot[0], b.rot[2]);
+                if len <= 0.0 {
+                    continue;
+                }
+                let (dx, dy) = ((e.0 - a.0) / len, (e.1 - a.1) / len);
+                // same line: parallel, and the drag runs along the wall's centre line
+                if (dx * ldy - dy * ldx).abs() / ll > 0.02 || (dx * (la.1 - a.1) - dy * (la.0 - a.0)).abs() > 1.0 {
+                    continue;
+                }
+                let t = |p: (f32, f32)| (p.0 - a.0) * dx + (p.1 - a.1) * dy;
+                let (t0, t1) = (t(la).min(t(lb)).max(0.0), t(la).max(t(lb)).min(len));
+                if t1 - t0 < 0.5 {
+                    continue;
+                }
+                touched.insert(wid);
+                let keep_a = t0 > 0.5;
+                let keep_b = len - t1 > 0.5;
+                if keep_a {
+                    self.set_wall(wid, a, t0, yaw);
+                }
+                if keep_b {
+                    let start = (a.0 + dx * t1, a.1 + dy * t1);
+                    let target = if keep_a {
+                        let layer = self.doc.brush(wid).map(|b| b.layer);
+                        let n = self.new_wall(start);
+                        if let (Some(l), Some(nb)) = (layer, self.doc.brush_mut(n)) {
+                            nb.layer = l;
+                        }
+                        n
+                    } else {
+                        wid
+                    };
+                    self.set_wall(target, start, len - t1, yaw);
+                }
+                if !keep_a && !keep_b {
+                    self.doc.brushes.retain(|b| b.id != wid);
+                    self.doc.selection.retain(|&s| s != wid);
+                }
+            }
+        }
+        touched.len()
     }
 
     /// Snap to the grid unless Alt is held.
@@ -1402,6 +1610,9 @@ impl Editor {
             self.drag = Some(Drag::Pan { view: id, last: (x, y) });
             return flags::cursor(cursor::HAND);
         }
+        if btn == button::RIGHT && self.tool == Tool::Entity && self.place == Entity::Wall {
+            return self.wall_erase_press(id, x, y);
+        }
         if btn == button::RIGHT && self.tool == Tool::Block {
             // Quick Draw: right-drag a block one grid unit deep
             let (wh, wv) = self.view(id).to_world(x, y);
@@ -1612,6 +1823,23 @@ impl Editor {
                 self.drag = Some(Drag::BisectNew { view: id, start, start_px: (x, y), ctrl });
                 flags::ALL
             }
+            Tool::Entity if self.place == Entity::Wall => {
+                if self.view(id).kind != ViewKind::Top {
+                    self.message = Some("Draw walls in the top view: drag from one grid line to another".into());
+                    return flags::ALL;
+                }
+                if ctrl {
+                    return self.wall_erase_press(id, x, y);
+                }
+                let start = (self.wall_snap(wh, 0), self.wall_snap(wv, 1));
+                self.doc.checkpoint();
+                let wid = self.new_wall(start);
+                self.show_entities = true;
+                let mut ids = vec![wid];
+                self.wall_draw_update(&mut ids, start, (wh, wv));
+                self.drag = Some(Drag::WallDraw { view: id, ids, start });
+                flags::ALL
+            }
             Tool::Entity => {
                 let v = self.view(id);
                 let (ha, va, _) = v.kind.axes();
@@ -1656,7 +1884,11 @@ impl Editor {
         self.show_entities = true;
         self.tool = Tool::Select;
         self.sel_mode = HandleMode::Scale;
-        let what = if self.place == Entity::Car { "car" } else { "scale mannequin" };
+        let what = match self.place {
+            Entity::Car => "car",
+            Entity::Wall => "wall",
+            Entity::Mannequin => "scale mannequin",
+        };
         self.message = Some(format!("Placed a {what} at {}, {}, {} (never compiled)", fmt_num(base.x), fmt_num(base.y), fmt_num(base.z)));
         flags::ALL | flags::TOOL
     }
@@ -2413,6 +2645,10 @@ impl Editor {
                 return self.paint_at(px, py) | flags::ALL;
             }
             match self.tool {
+                Tool::Entity if self.place == Entity::Wall => {
+                    self.message = Some("Draw walls in the top view: drag from one grid line to another".into());
+                    return flags::ALL;
+                }
                 Tool::Entity => {
                     let base = self.place_base_3d(px, py);
                     return self.place_entity(base);
@@ -2565,6 +2801,16 @@ impl Editor {
                     return self.paint_at(x, y);
                 }
                 return 0;
+            }
+            Drag::WallDraw { view, mut ids, start } => {
+                let at = self.view(view).to_world(x, y);
+                self.wall_draw_update(&mut ids, start, at);
+                Drag::WallDraw { view, ids, start }
+            }
+            Drag::WallErase { view, start, start_px, .. } => {
+                let at = self.view(view).to_world(x, y);
+                self.wall_erase = self.wall_erase_lines(start, at);
+                Drag::WallErase { view, start, at, start_px }
             }
             Drag::OriginDrag { view, mut changed } => {
                 let (wh, wv) = self.view(view).to_world(x, y);
@@ -3370,6 +3616,44 @@ impl Editor {
                         }
                     }
                 }
+                out |= flags::ALL;
+            }
+            Some(Drag::WallDraw { ids, .. }) => {
+                // a click without a drag makes no wall; a room drops its empty sides
+                let kept: Vec<u32> = ids.iter().copied().filter(|&w| self.doc.brush(w).is_some_and(|b| b.rot[0] > 0.0)).collect();
+                self.doc.brushes.retain(|b| !ids.contains(&b.id) || kept.contains(&b.id));
+                if kept.is_empty() {
+                    self.message = Some("Walls: drag in the top view (Shift: a room, right-drag: delete)".into());
+                } else if kept.len() > 1 {
+                    self.message = Some(format!("Room of {} walls (never exported). Draw another, or right-drag to delete", kept.len()));
+                } else if let Some(b) = self.doc.brush(kept[0]) {
+                    self.message = Some(format!("{} (never exported). Draw another, or right-drag to delete", wall_note(b.rot[0], b.rot[2])));
+                }
+                out |= flags::ALL;
+            }
+            Some(Drag::WallErase { view, start, at, start_px }) => {
+                let lines = std::mem::take(&mut self.wall_erase);
+                let moved = (x - start_px.0).hypot(y - start_px.1) > 4.0;
+                let n = if moved {
+                    {
+                        let _ = lines;
+                        let l = self.wall_erase_lines(start, at);
+                        self.erase_walls(&l)
+                    }
+                } else {
+                    let p = self.view(view).to_world(x, y);
+                    let reach = 6.0 / self.view(view).zoom + crate::doc::TC_WALL_T * 0.5;
+                    self.wall_under(p, reach).map(|w| {
+                        self.doc.brushes.retain(|b| b.id != w);
+                        self.doc.selection.retain(|&s| s != w);
+                        1
+                    }).unwrap_or(0)
+                };
+                self.message = Some(match n {
+                    0 => "No wall there to delete".to_string(),
+                    1 => "Deleted a wall".to_string(),
+                    n => format!("Deleted {n} walls"),
+                });
                 out |= flags::ALL;
             }
             _ => {}
@@ -4419,6 +4703,15 @@ impl Editor {
                     self.doc.selection = self.doc.brushes.iter().filter(|b| self.pickable(b)).map(|b| b.id).collect();
                 }
             }
+            cmd::TOGGLE_TC_GRID => {
+                self.show_tc_grid = !self.show_tc_grid;
+                self.message = Some(if self.show_tc_grid {
+                    "Towns & Cities grid: 64-unit cells (walls run on these lines), 32-unit fine squares (furniture footprints), 128 to the ceiling".into()
+                } else {
+                    "Towns & Cities grid hidden".into()
+                });
+                return flags::ALL | flags::TOOL;
+            }
             cmd::TOGGLE_MANNEQUINS => {
                 self.show_entities = !self.show_entities;
                 if !self.show_entities {
@@ -4586,7 +4879,7 @@ impl Editor {
                 return flags::ALL | flags::TOOL;
             }
             cmd::BISECT_APPLY => return self.apply_bisect(),
-            cmd::TOOL_SELECT | cmd::TOOL_BLOCK | cmd::TOOL_VERTEX | cmd::TOOL_BISECT | cmd::TOOL_MANNEQUIN | cmd::TOOL_CAR | cmd::TOOL_ORIGIN | cmd::TOOL_FACE => {
+            cmd::TOOL_SELECT | cmd::TOOL_BLOCK | cmd::TOOL_VERTEX | cmd::TOOL_BISECT | cmd::TOOL_MANNEQUIN | cmd::TOOL_CAR | cmd::TOOL_WALL | cmd::TOOL_ORIGIN | cmd::TOOL_FACE => {
                 self.tool = match c {
                     cmd::TOOL_SELECT => {
                         self.sel_box_only = false; // the left half: point and click
@@ -4602,6 +4895,11 @@ impl Editor {
                     }
                     cmd::TOOL_CAR => {
                         self.place = Entity::Car;
+                        Tool::Entity
+                    }
+                    cmd::TOOL_WALL => {
+                        self.place = Entity::Wall;
+                        self.show_entities = true;
                         Tool::Entity
                     }
                     cmd::TOOL_ORIGIN => Tool::Origin,
@@ -4722,6 +5020,7 @@ impl Editor {
                     format!("Bisect tool ({mode}): draw a cut line across selected brushes")
                 }
             }
+            Tool::Entity if self.place == Entity::Wall => "Walls, as in Towns & Cities: drag in the top view to build (straight or 45°), Shift+drag for a room, right-drag or Ctrl+drag to delete, right-click a wall to remove it (Alt: off the grid)".to_string(),
             Tool::Entity => format!("{}: click a surface in 3D or a spot in a 2D view to place it", if self.place == Entity::Car { "Car" } else { "Mannequin" }),
             Tool::Origin => "Origin tool: click or drag to place the model origin".to_string(),
             Tool::Face => format!("Face Select & Paint ({} face{} selected): click a face to select it, right-click to paint, Alt+right-click to wrap",
@@ -5962,6 +6261,102 @@ mod tests {
     }
 
     #[test]
+    fn walls_draw_tc_style_and_save_their_length() {
+        let mut e = editor();
+        e.command(cmd::TOOL_WALL);
+        assert_eq!(e.tool, Tool::Entity);
+        let n0 = e.doc.brushes.len();
+        // straight: ends snap to 64-unit cell lines, 8 thick, 128 tall, corners closed
+        drag!(e, 1, sp(&e, 1, 5.0, -3.0), sp(&e, 1, 185.0, 10.0), 0);
+        assert_eq!(e.doc.brushes.len(), n0 + 1);
+        let w = e.doc.brushes.last().unwrap().clone();
+        assert_eq!(w.entity, Some(Entity::Wall));
+        assert_eq!(w.rot[0], 192.0);
+        let (lo, hi) = w.bounds();
+        assert!((lo.x + 4.0).abs() < 0.01 && (hi.x - 196.0).abs() < 0.01, "{lo:?} {hi:?}");
+        assert!((lo.y + 4.0).abs() < 0.01 && (hi.y - 4.0).abs() < 0.01 && lo.z == 0.0 && hi.z == 128.0);
+        assert_eq!(e.tool, Tool::Entity, "stays on Walls to draw the next one");
+        // diagonal: corner to corner, two cells across
+        drag!(e, 1, sp(&e, 1, 0.0, 0.0), sp(&e, 1, 120.0, 135.0), 0);
+        let d = e.doc.brushes.last().unwrap().clone();
+        assert_eq!(d.rot[2], 45.0);
+        assert!((d.rot[0] - 128.0 * std::f32::consts::SQRT_2).abs() < 0.01);
+        assert!((d.base().x - 64.0).abs() < 0.01 && (d.base().y - 64.0).abs() < 0.01);
+        // a click without a drag makes nothing
+        click!(e, 1, sp(&e, 1, 300.0, 300.0), 0);
+        assert_eq!(e.doc.brushes.len(), n0 + 2);
+        // other views only explain
+        drag!(e, 2, sp(&e, 2, 0.0, 0.0), sp(&e, 2, 128.0, 0.0), 0);
+        assert_eq!(e.doc.brushes.len(), n0 + 2);
+        // saved and loaded with their length and facing
+        let text = crate::io::write(&e);
+        assert!(text.contains("\"wall\""));
+        let mut e2 = Editor::new();
+        crate::io::apply(&mut e2, crate::io::read(&text).unwrap());
+        let ws: Vec<_> = e2.doc.brushes.iter().filter(|b| b.entity == Some(Entity::Wall)).collect();
+        assert_eq!(ws.len(), 2);
+        assert_eq!(ws[0].bounds(), w.bounds());
+        assert!((ws[1].rot[0] - d.rot[0]).abs() < 0.01 && ws[1].rot[2] == 45.0);
+        // never part of the model
+        assert!(e.doc.brushes.iter().filter(|b| b.entity.is_none()).count() == n0);
+    }
+
+    #[test]
+    fn walls_rooms_and_deleting_work_like_tc() {
+        let mut e = editor();
+        e.command(cmd::TOOL_WALL);
+        let walls = |e: &Editor| e.doc.brushes.iter().filter(|b| b.entity == Some(Entity::Wall)).cloned().collect::<Vec<_>>();
+        // Shift+drag: a room of four walls round the rectangle
+        drag!(e, 1, sp(&e, 1, 0.0, 0.0), sp(&e, 1, 190.0, 130.0), mods::SHIFT);
+        let w = walls(&e);
+        assert_eq!(w.len(), 4);
+        let mut lens: Vec<f32> = w.iter().map(|b| b.rot[0]).collect();
+        lens.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(lens, vec![128.0, 128.0, 192.0, 192.0]);
+        // right-drag along part of the bottom wall: it's split round the gap
+        let a = sp(&e, 1, 64.0, 0.0);
+        let b = sp(&e, 1, 128.0, 0.0);
+        e.mouse_press(1, a.0, a.1, button::RIGHT, 0);
+        e.mouse_move(1, b.0, b.1, 0);
+        assert_eq!(e.wall_erase.len(), 1, "the line to delete is shown");
+        e.mouse_release(1, b.0, b.1, button::RIGHT);
+        assert!(e.wall_erase.is_empty());
+        let w = walls(&e);
+        assert_eq!(w.len(), 5);
+        assert_eq!(w.iter().filter(|b| b.rot[0] == 64.0 && b.rot[2] == 0.0).count(), 2);
+        // right-click a wall: it's gone
+        let p = sp(&e, 1, 192.0, 64.0);
+        e.mouse_press(1, p.0, p.1, button::RIGHT, 0);
+        e.mouse_release(1, p.0, p.1, button::RIGHT);
+        assert_eq!(walls(&e).len(), 4);
+        // Shift+right-drag: the rest of the room outline goes
+        let (a, b) = (sp(&e, 1, 0.0, 0.0), sp(&e, 1, 192.0, 128.0));
+        e.mouse_press(1, a.0, a.1, button::RIGHT, mods::SHIFT);
+        e.mouse_move(1, b.0, b.1, mods::SHIFT);
+        e.mouse_release(1, b.0, b.1, button::RIGHT);
+        assert!(walls(&e).is_empty(), "{:?}", walls(&e).iter().map(|b| (b.rot[0], b.rot[2], b.base())).collect::<Vec<_>>());
+        // one undo brings them back
+        e.command(cmd::UNDO);
+        assert_eq!(walls(&e).len(), 4);
+        // Ctrl+drag deletes too
+        let (a, b) = (sp(&e, 1, 0.0, 128.0), sp(&e, 1, 192.0, 128.0));
+        drag!(e, 1, a, b, mods::CTRL);
+        assert_eq!(walls(&e).len(), 3);
+    }
+
+    #[test]
+    fn tc_grid_toggles_and_saves() {
+        crate::sthc::set_tc_mode(true); // the grid is Towns & Cities mode's
+        let mut e = editor();
+        assert!(!e.show_tc_grid);
+        e.command(cmd::TOGGLE_TC_GRID);
+        assert!(e.show_tc_grid);
+        let mut e2 = Editor::new();
+        crate::io::apply(&mut e2, crate::io::read(&crate::io::write(&e)).unwrap());
+        assert!(e2.show_tc_grid);
+    }
+
+    #[test]
     fn select_faces_with_a_texture_and_replace_it() {
         let mut e = editor();
         let a = e.doc.add_brush(v3(0.0, 0.0, 0.0), v3(32.0, 32.0, 32.0));
@@ -6774,5 +7169,18 @@ mod tests {
         e.key(1, key::RETURN, true, 0, false);
         assert_eq!(e.doc.brushes.len(), 1);
         assert!(e.doc.brushes[0].faces.iter().all(|f| f.material == geom::NODRAW));
+    }
+}
+
+/// "Wall 2 cells long (128 units)" / "Diagonal wall, 2 cells across".
+fn wall_note(len: f32, yaw: f32) -> String {
+    let diag = (yaw / 45.0).round() as i32 % 2 == 1;
+    let cells = len / if diag { crate::doc::TC_CELL * std::f32::consts::SQRT_2 } else { crate::doc::TC_CELL };
+    let c = if (cells - cells.round()).abs() < 0.01 { format!("{}", cells.round() as i32) } else { format!("{:.2}", cells) };
+    let plural = if c == "1" { "" } else { "s" };
+    if diag {
+        format!("Diagonal wall, {c} cell{plural} across ({} units long)", fmt_num(len))
+    } else {
+        format!("Wall, {c} cell{plural} long ({} units)", fmt_num(len))
     }
 }

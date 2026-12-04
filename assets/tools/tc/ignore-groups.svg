@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Towns & Cities style: flat colour on an off-white sticker outline (assets/gen_tool_icons.py) -->
+  <rect x="7" y="9" width="42" height="36" rx="4" fill="none" stroke="#f4f1ea" stroke-opacity="0.8" stroke-width="3" stroke-dasharray="6 4.5"/><path d="M15 17 H28 V30 H15 Z" fill="#f4f1ea" stroke="#f4f1ea" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><path d="M15 17 H28 V30 H15 Z" fill="#d9c8a4" /><path d="M30 28 H54 V52 H30 Z" fill="#f4f1ea" stroke="#f4f1ea" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/><path d="M30 28 H54 V52 H30 Z" fill="#f2b33d" />
+</svg>

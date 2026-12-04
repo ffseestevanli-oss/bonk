@@ -1,0 +1,8 @@
+// Bonk! material properties for frame_dark.png
+"BonkMaterial"
+{
+	"surfaceprop" "metal"
+	"phong" "1"
+	"phongboost" "1.5"
+	"phongexp" "24"
+}

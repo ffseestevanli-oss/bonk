@@ -46,6 +46,8 @@ build() {
     # the tool panel's icons and the window icon sit next to the program (where Bonk looks)
     install -d "$app/usr/bin/icons"
     install -m644 "$src"/assets/tools/*.svg "$app/usr/bin/icons/"
+    install -d "$app/usr/bin/icons/tc"   # Towns & Cities mode has its own set
+    install -m644 "$src"/assets/tools/tc/*.svg "$app/usr/bin/icons/tc/"
     install -m644 "$src/assets/bonk.svg" "$app/usr/bin/bonk.svg"
     install -Dm644 "$src/assets/bonk.svg" "$app/usr/share/icons/hicolor/scalable/apps/$id.svg"
     install -Dm644 "$src/packaging/linux/$desktop" "$app/usr/share/applications/$desktop"

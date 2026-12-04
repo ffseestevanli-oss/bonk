@@ -1,0 +1,8 @@
+// Bonk! material properties for knob.png
+"BonkMaterial"
+{
+	"surfaceprop" "metal"
+	"phong" "1"
+	"phongboost" "2"
+	"phongexp" "20"
+}

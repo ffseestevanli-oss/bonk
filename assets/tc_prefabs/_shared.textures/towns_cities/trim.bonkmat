@@ -1,0 +1,8 @@
+// Bonk! material properties for trim.png
+"BonkMaterial"
+{
+	"surfaceprop" "plaster"
+	"phong" "1"
+	"phongboost" "0.7"
+	"phongexp" "16"
+}

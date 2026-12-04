@@ -18,25 +18,40 @@ pub enum Entity {
     /// Scale reference: a rough car about the size of Half-Life 2's jeep
     /// (fits its 118-wide, 90-high clearances), facing +X.
     Car,
+    /// Reference wall drawn Towns & Cities style: 8 thick, 128 tall, centred
+    /// on a cell line, running along its facing. `rot[0]` holds its length
+    /// (cell line to cell line); the box adds half a thickness at each end so
+    /// corners close, as T&C's walls do.
+    Wall,
 }
+
+/// Towns & Cities sizes (sh_config.lua): one cell, the fine grid, a wall.
+pub const TC_CELL: f32 = 64.0;
+pub const TC_FINE: f32 = 32.0;
+pub const TC_WALL_T: f32 = 8.0;
+pub const TC_WALL_H: f32 = 128.0;
+pub const WALL_COLOR: [f32; 3] = [0.84, 0.80, 0.72];
 
 impl Entity {
     pub fn size(self) -> V3 {
         match self {
             Entity::Mannequin => v3(32.0, 32.0, 72.0),
             Entity::Car => v3(176.0, 96.0, 80.0),
+            Entity::Wall => v3(TC_CELL + TC_WALL_T, TC_WALL_T, TC_WALL_H),
         }
     }
     pub fn key(self) -> &'static str {
         match self {
             Entity::Mannequin => "mannequin",
             Entity::Car => "car",
+            Entity::Wall => "wall",
         }
     }
     pub fn from_key(k: &str) -> Option<Entity> {
         match k {
             "mannequin" => Some(Entity::Mannequin),
             "car" => Some(Entity::Car),
+            "wall" => Some(Entity::Wall),
             _ => None,
         }
     }
@@ -120,9 +135,12 @@ impl Brush {
     /// Re-place an entity's fixed-size box with its bottom center at `base`.
     pub fn place_entity(&mut self, base: V3) {
         let Some(kind) = self.entity else { return };
-        let s = kind.size();
+        let mut s = kind.size();
+        if kind == Entity::Wall {
+            s.x = self.rot[0].max(0.0) + TC_WALL_T;
+        }
         let lo = v3(base.x - s.x * 0.5, base.y - s.y * 0.5, base.z);
-        let h = if kind == Entity::Car && self.rot[2].rem_euclid(360.0) != 0.0 {
+        let h = if kind != Entity::Mannequin && self.rot[2].rem_euclid(360.0) != 0.0 {
             // long things turn their footprint with them
             let (sn, cs) = self.rot[2].to_radians().sin_cos();
             let pts: Vec<V3> = (0..8)
@@ -319,6 +337,8 @@ pub struct Document {
     pub mat_overrides: Vec<(String, String)>,
     /// Skins, bodygroup "None" options and LODs (bodygroup options are marked on groups)
     pub variants: crate::variants::Variants,
+    /// Towns & Cities piece settings (name, room, placement…)
+    pub piece: crate::sthc::Piece,
     /// Unsaved changes since the last save/load
     pub dirty: bool,
     /// Bumped whenever layers or the brush → layer mapping may have changed
@@ -350,6 +370,7 @@ impl Document {
             mass: 0.0,
             mat_overrides: Vec::new(),
             variants: Default::default(),
+            piece: Default::default(),
             dirty: false,
             rev: 1,
             next_id: 1,
