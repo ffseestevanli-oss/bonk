@@ -10,6 +10,8 @@
 
 #include <QAction>
 #include <QActionGroup>
+
+#include "mode.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -1531,6 +1533,7 @@ public:
                 rel.before = pos;
                 ++rel.stale;
                 rel.last = pos;
+                if (strayed(pos, home)) QCursor::setPos(mapToGlobal(home)); // moving faster than the warp: pull it back now
                 return d;
             }
             // the warp landed (or the system ignores warps: carry on from here)
@@ -1548,6 +1551,15 @@ public:
             rel.stale = 0;
         }
         return d;
+    }
+    /// A fast move can outrun a warp that's still on its way: the cursor keeps
+    /// going and leaves the view (and, on XWayland, a cursor outside the window
+    /// can't be warped back at all). Past the leash, or anywhere near the
+    /// view's edge, send it home again without waiting for the first warp.
+    bool strayed(QPointF pos, QPoint home) const {
+        const double leash = std::clamp(std::min(width(), height()) / 5.0, 48.0, 120.0);
+        const QRectF inner = QRectF(rect()).adjusted(12, 12, -12, -12);
+        return QLineF(pos, QPointF(home)).length() > leash || (inner.contains(QPointF(home)) && !inner.contains(pos));
     }
 
     struct Label { float x, y; int align; QString s; QColor c; };
@@ -5302,6 +5314,7 @@ public:
             pinView = -1;
             old->releaseMouse();
             QCursor::setPos(old->mapToGlobal(pinLocal)); // back where it was
+            old->update();
         }
         if (v > 0 && v < 4) {
             Viewport *w = views[v];
@@ -5309,7 +5322,12 @@ public:
             pinVirt = QPointF(pinLocal);
             w->rel.start(QPointF(pinLocal));
             pinView = v;
-            w->grabMouse();
+            // The real cursor is hidden while it's held (the view draws a stand-in
+            // where it was, see Viewport::paintOverlay): a hidden, grabbed cursor
+            // is one the system lets Bonk keep in place, where a visible one could
+            // be flung out of the window by a fast move.
+            w->grabMouse(Qt::BlankCursor);
+            w->update();
         }
     }
 
@@ -8166,6 +8184,23 @@ void Viewport::paintOverlay(QPainter &p) {
         p.setPen(l.c);
         p.drawText(QPointF(x, l.y), l.s);
     }
+    // the held cursor's stand-in (MainWindow::syncPin hides the real one)
+    if (mw->pinView == id) {
+        const QCursor c = cursor();
+        const QPixmap pm = c.pixmap();
+        if (!pm.isNull()) {
+            const QSizeF sz = pm.deviceIndependentSize();
+            p.drawPixmap(QRectF(QPointF(mw->pinLocal - c.hotSpot()), sz), pm, QRectF(pm.rect()));
+        } else {
+            p.save();
+            p.setRenderHint(QPainter::Antialiasing);
+            p.translate(mw->pinLocal - QPoint(1, 1));
+            p.setPen(QPen(Qt::black, 1.2));
+            p.setBrush(Qt::white);
+            p.drawPolygon(QPolygonF({QPointF(1, 1), QPointF(1, 17), QPointF(5.5, 13), QPointF(8.5, 19.5), QPointF(11, 18.5), QPointF(8, 12), QPointF(13.5, 12)}));
+            p.restore();
+        }
+    }
     // big outlined label in the top-right corner (Alt+wheel grid size, "Project saved!")
     auto cornerLabel = [&](const QString &t, double alpha) {
         QFont gf = font();
@@ -8505,6 +8540,7 @@ MainWindow::MainWindow() {
     };
 
     QMenu *file = menuBar()->addMenu(QStringLiteral("&File"));
+    bonkmode::addMenu(file, this, [this] { return filePath; }); // Mode ▸ Propper / Towns & Cities, then the rest
     fn(file, QStringLiteral("New &Project…"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_N), [this] { newProject(); });
     fn(file, QStringLiteral("Open P&roject…"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O), [this] { openProject(); });
     recentMenu = file->addMenu(QStringLiteral("Recent Projects"));
@@ -8770,7 +8806,7 @@ void onFatalSignal(int sig) {
 
 /// The app id when running as a Flatpak or an AppImage (their desktop files
 /// and icon carry it), "" for a build from source.
-QString packagedId() {
+static QString packagedId() {
     if (!qEnvironmentVariableIsEmpty("FLATPAK_ID")) return qEnvironmentVariable("FLATPAK_ID");
     if (!qEnvironmentVariableIsEmpty("APPIMAGE")) return QStringLiteral("io.github.ffseestevanli_oss.bonk");
     return QString();
@@ -8780,7 +8816,7 @@ QString packagedId() {
 /// folder (one with models/ and materials/), spawn icons drawn off screen.
 /// Its own settings for each addon are kept in ~/.local/share/bonk/spawnlist-creator,
 /// so nothing but the finished spawnlist is written into the addon.
-int runSpawnlistCreator(QString arg) {
+static int runSpawnlistCreator(QString arg) {
     QApplication::setApplicationDisplayName(QStringLiteral("Bonk! Spawnlist Creator"));
     QApplication::setDesktopFileName(packagedId().isEmpty() ? QStringLiteral("bonk-spawnlist") : packagedId() + QStringLiteral(".SpawnlistCreator"));
     QSettings st;
@@ -8967,7 +9003,7 @@ int runSpawnlistCreator(QString arg) {
     }
 }
 
-extern "C" int bonk_qt_run(int *argc, char **argv) {
+extern "C" int bonk_qt_run_propper(int *argc, char **argv) {
 #ifdef _WIN32
     for (int sig : {SIGSEGV, SIGABRT, SIGFPE, SIGILL}) signal(sig, onFatalSignal);
 #else

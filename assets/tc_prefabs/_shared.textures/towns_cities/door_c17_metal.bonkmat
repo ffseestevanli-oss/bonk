@@ -1,0 +1,8 @@
+// Bonk! material properties for door_c17_metal.png
+"BonkMaterial"
+{
+	"surfaceprop" "metal"
+	"phong" "1"
+	"phongboost" "1.2"
+	"phongexp" "20"
+}

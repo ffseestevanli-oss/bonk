@@ -111,6 +111,12 @@ public:
         return out;
     }
 
+    /// When a file last changed (a .gma: the whole addon file).
+    QDateTime modified(const QString &rel) const {
+        auto it = index.constFind(rel.toLower());
+        return it == index.constEnd() ? QDateTime() : QFileInfo(it->file).lastModified();
+    }
+
     /// Every material in the source (without ".vmt").
     QStringList materials() const {
         QStringList out;

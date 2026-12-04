@@ -2,7 +2,21 @@
 // Copyright (C) 2026 Steventechno and the Bonk! contributors
 //! OpenGL renderer for the four viewports.
 
-use crate::doc::{Brush, Entity, ENTITY_COLOR};
+use crate::doc::{Brush, Entity, ENTITY_COLOR, TC_CELL, TC_FINE, TC_WALL_H, TC_WALL_T, WALL_COLOR};
+
+/// Measurement Buddies → Grid: Towns & Cities' grid lines, light blue.
+const TC_GRID_COL: [f32; 3] = [0.45, 0.72, 1.0];
+/// The front arrow at the model origin: Towns & Cities' Furnish arrow green.
+const FRONT_COL: [f32; 3] = [0.42, 0.93, 0.55];
+/// Which way the exported piece faces: Bonk's south (-Y) is its front (sthc::to_game).
+const FRONT_DIR: (f32, f32) = (0.0, -1.0);
+/// How far the T&C grid reaches from the origin, in cells.
+const TC_GRID_CELLS: f32 = 12.0;
+
+/// A buddy's color: walls are plaster, the figures green.
+fn buddy_color(b: &Brush) -> [f32; 3] {
+    if b.entity == Some(Entity::Wall) { WALL_COLOR } else { ENTITY_COLOR }
+}
 use crate::editor::*;
 use crate::geom;
 use crate::gl::{self, Gl};
@@ -306,7 +320,17 @@ const CAR: [([f32; 3], [f32; 3]); 14] = [
 fn mannequin_parts(b: &Brush) -> Vec<[V3; 8]> {
     let base = b.base();
     let (s, c) = b.rot[2].to_radians().sin_cos();
-    let parts: &[([f32; 3], [f32; 3])] = if b.entity == Some(Entity::Car) { &CAR } else { &MANNEQUIN };
+    let wall;
+    let parts: &[([f32; 3], [f32; 3])] = match b.entity {
+        Some(Entity::Car) => &CAR,
+        Some(Entity::Wall) => {
+            let hl = (b.rot[0].max(0.0) + TC_WALL_T) * 0.5;
+            let ht = TC_WALL_T * 0.5;
+            wall = [([-hl, -ht, 0.0], [hl, ht, TC_WALL_H])];
+            &wall
+        }
+        _ => &MANNEQUIN,
+    };
     parts
         .iter()
         .map(|(lo, hi)| {
@@ -547,6 +571,35 @@ impl Renderer {
             j += 1;
         }
 
+        // Measurement Buddies → Grid: Towns & Cities' cells (64) and fine squares
+        // (32) around the origin in the top view; the floor and the ceiling
+        // (one floor up) in the side views.
+        if ed.show_tc_grid {
+            let o = ed.active_origin();
+            let reach = TC_CELL * TC_GRID_CELLS;
+            // opaque, mixed toward the background: crossing see-through lines would blend twice
+            let a: f32 = if light { 1.6 } else { 1.0 };
+            let tc = if light { [0.10, 0.35, 0.80] } else { TC_GRID_COL };
+            let cell_c = toward(tc, (0.6 * a).min(1.0));
+            let fine_c = toward(tc, (0.3 * a).min(1.0));
+            if v.kind == ViewKind::Top {
+                let (oh, ov) = (o.get(ha), o.get(va));
+                let step = if TC_FINE * v.zoom >= 5.0 { TC_FINE } else { TC_CELL };
+                let n = (reach / step) as i32;
+                for i in -n..=n {
+                    let d = i as f32 * step;
+                    let c = if (d / TC_CELL).fract().abs() < 1e-4 { cell_c } else { fine_c };
+                    line(&mut f.lines, [oh + d, ov - reach, 0.0], [oh + d, ov + reach, 0.0], c);
+                    line(&mut f.lines, [oh - reach, ov + d, 0.0], [oh + reach, ov + d, 0.0], c);
+                }
+            } else {
+                let oh = o.get(ha);
+                for z in [o.z, o.z + TC_WALL_H] {
+                    line(&mut f.lines, [oh - reach, z, 0.0], [oh + reach, z, 0.0], cell_c);
+                }
+            }
+        }
+
         // Nodraw faces turned toward the viewer get a striped yellow fill.
         let toward_viewer = match v.kind {
             ViewKind::Top => v3(0.0, 0.0, 1.0),
@@ -570,7 +623,7 @@ impl Renderer {
         for pass in [false, true] {
             for br in ed.doc.brushes.iter().filter(|br| ed.drawable(br) && is_sel(br.id) == pass) {
                 let base = if br.entity.is_some() {
-                    ENTITY_COLOR
+                    buddy_color(br)
                 } else if ed.doc.is_collision(br) && !ed.collision_solid {
                     COLLISION_COL
                 } else {
@@ -579,12 +632,12 @@ impl Renderer {
                 let mut c = if pass {
                     rgb(SELECTED, 1.0)
                 } else if light {
-                    rgb(dark(base), 1.0)
+                    rgb(legible(dark(base), bg), 1.0)
                 } else {
-                    rgb(base, 1.0)
+                    rgb(legible(base, bg), 1.0)
                 };
                 if ed.ghosted(br) {
-                    c[3] = ed.ghost_opacity.max(0.12);
+                    c[3] = ed.ghost_opacity.max(0.3) // a ghost stays readable: never faded into the background;
                 }
                 if br.entity.is_some() {
                     // the figure's outline, plus its hull box faintly
@@ -593,8 +646,10 @@ impl Renderer {
                             line(&mut f.lines, p2(part[a]), p2(part[bb]), c);
                         }
                     }
-                    let (lo, hi) = br.bounds();
-                    rect2(&mut f.lines, lo.get(ha), lo.get(va), hi.get(ha), hi.get(va), [c[0], c[1], c[2], 0.35]);
+                    if br.entity != Some(Entity::Wall) {
+                        let (lo, hi) = br.bounds();
+                        rect2(&mut f.lines, lo.get(ha), lo.get(va), hi.get(ha), hi.get(va), [c[0], c[1], c[2], 0.35]);
+                    }
                     continue;
                 }
                 for (i, j) in br.edges() {
@@ -619,6 +674,15 @@ impl Renderer {
             }
         }
 
+        // Walls buddy: what a right-drag will delete, in red (top view)
+        if v.kind == ViewKind::Top {
+            for &(a, b) in &ed.wall_erase {
+                thick2(&mut f.tris, a, b, 6.0 * px, [0.9, 0.31, 0.27, 0.85]);
+                circle2(&mut f.overlay, a.0, a.1, 4.0 * px, [0.9, 0.31, 0.27, 1.0]);
+                circle2(&mut f.overlay, b.0, b.1, 4.0 * px, [0.9, 0.31, 0.27, 1.0]);
+            }
+        }
+
         // Model origin: a small ring with axis arms in the view's two axes
         {
             let o = ed.doc.origin;
@@ -631,6 +695,29 @@ impl Renderer {
             thick2(&mut f.tris, (oh, ov), (oh, ov + arm), w, rgb(AXIS_COL[va], a));
             circle2(&mut f.overlay, oh, ov, 4.0 * px, rgb(con, a));
             let _ = da;
+            // the front arrow: which way the piece faces in Towns & Cities (top and front views)
+            let dir = match v.kind {
+                ViewKind::Top => Some((FRONT_DIR.0, FRONT_DIR.1)),
+                ViewKind::Front => Some((FRONT_DIR.1, 0.0)), // horizontal is y here
+                _ => None,
+            };
+            if let Some((dx, dy)) = dir.filter(|_| crate::sthc::tc_mode()) {
+                let len = (if strong { 64.0 } else { 44.0 }) * px;
+                let head = (if strong { 16.0 } else { 12.0 }) * px;
+                let (sx, sy) = (oh + dx * 7.0 * px, ov + dy * 7.0 * px);
+                let (tx, ty) = (oh + dx * len, ov + dy * len);
+                let (bx, by) = (tx - dx * head, ty - dy * head);
+                let c = rgb(FRONT_COL, if strong { 1.0 } else { 0.85 });
+                thick2(&mut f.tris, (sx, sy), (bx, by), (if strong { 4.0 } else { 3.0 }) * px, c);
+                let (nx, ny) = (-dy * head * 0.6, dx * head * 0.6);
+                for p in [[tx, ty], [bx + nx, by + ny], [bx - nx, by - ny]] {
+                    push_v(&mut f.tris, [p[0], p[1], 0.0], c);
+                }
+                if strong {
+                    let (lx, ly) = v.to_screen(tx + dx * 10.0 * px, ty + dy * 10.0 * px);
+                    texts.push(Text { x: lx, y: ly + if dy != 0.0 { 12.0 } else { 4.0 }, align: if dx < 0.0 { 2 } else { 1 }, s: "Front (faces this way in game)".into(), rgba: 0x6bed8cff });
+                }
+            }
         }
 
         // "Dropped here": squares growing out of the dropped bounds and fading away
@@ -955,12 +1042,38 @@ impl Renderer {
         let mut f = Flat::default();
         let ext = 2048.0;
         let mut x = -ext;
-        while x <= ext {
+        // the T&C grid (Measurement Buddies → Grid) takes the floor's place when it's on
+        while x <= ext && !ed.show_tc_grid {
             let a = (0.22 * ed.cfg.grid_intensity).clamp(0.0, 1.0);
             let c = if x == 0.0 { [0.0, 0.0, 0.0, 0.0] } else { [con[0], con[1], con[2], a] };
             line(&mut f.lines, [x, -ext, 0.0], [x, ext, 0.0], c);
             line(&mut f.lines, [-ext, x, 0.0], [ext, x, 0.0], c);
             x += 128.0;
+        }
+        if ed.show_tc_grid {
+            // Measurement Buddies → Grid: T&C cells (64) and fine squares (32) at the origin's floor
+            let o = ed.active_origin();
+            let reach = TC_CELL * TC_GRID_CELLS;
+            let z = o.z + 0.05;
+            // opaque, mixed toward the background: crossing see-through lines would blend twice
+            let tint = |a: f32| -> [f32; 4] {
+                [bg[0] + (TC_GRID_COL[0] - bg[0]) * a, bg[1] + (TC_GRID_COL[1] - bg[1]) * a, bg[2] + (TC_GRID_COL[2] - bg[2]) * a, 1.0]
+            };
+            // fine squares near the model, cells out to the edge of the floor
+            let n = (reach / TC_FINE) as i32;
+            for i in (-n..=n).filter(|i| i % 2 != 0) {
+                let d = i as f32 * TC_FINE;
+                let c = tint(0.3);
+                line(&mut f.lines, [o.x + d, o.y - reach, z], [o.x + d, o.y + reach, z], c);
+                line(&mut f.lines, [o.x - reach, o.y + d, z], [o.x + reach, o.y + d, z], c);
+            }
+            let m = (ext / TC_CELL) as i32;
+            for i in -m..=m {
+                let d = i as f32 * TC_CELL;
+                let c = tint(if d.abs() <= reach { 0.75 } else { 0.35 });
+                line(&mut f.lines, [o.x + d, o.y - ext, z], [o.x + d, o.y + ext, z], c);
+                line(&mut f.lines, [o.x - ext, o.y + d, z], [o.x + ext, o.y + d, z], c);
+            }
         }
         line(&mut f.lines, [0.0, 0.0, 0.0], [ext, 0.0, 0.0], [0.85, 0.25, 0.25, 0.9]);
         line(&mut f.lines, [0.0, 0.0, 0.0], [0.0, ext, 0.0], [0.30, 0.80, 0.30, 0.9]);
@@ -982,7 +1095,7 @@ impl Renderer {
                 if a <= 0.01 {
                     continue;
                 }
-                let col = if br.entity.is_some() { ENTITY_COLOR } else { br.color };
+                let col = if br.entity.is_some() { buddy_color(br) } else { br.color };
                 for fc in &br.faces {
                     for k in 1..fc.idx.len().saturating_sub(1) {
                         for vi in [fc.idx[0], fc.idx[k], fc.idx[k + 1]] {
@@ -996,7 +1109,7 @@ impl Renderer {
                 continue;
             }
             if br.entity.is_some() {
-                let col = if sel { mix(ENTITY_COLOR, SELECTED, 0.55) } else { ENTITY_COLOR };
+                let col = if sel { mix(buddy_color(br), SELECTED, 0.55) } else { buddy_color(br) };
                 for part in mannequin_parts(br) {
                     push_corner_box(&mut lit, &part, rgb(col, 1.0));
                     for (a, b) in CORNER_EDGES {
@@ -1130,9 +1243,30 @@ impl Renderer {
                 }
             }
         }
-        // Model origin gizmo (always on top)
+        // Model origin gizmo (always on top), and the front arrow on the floor:
+        // the way the piece faces in Towns & Cities
         {
             let o = ed.doc.origin;
+            let strong = ed.tool == Tool::Origin;
+            let (len, head, w) = if strong { (64.0, 18.0, 4.0) } else { (44.0, 13.0, 2.8) };
+            let d = v3(FRONT_DIR.0, FRONT_DIR.1, 0.0);
+            let n = v3(-d.y, d.x, 0.0);
+            let z = v3(0.0, 0.0, 0.4);
+            let (s0, b) = (o + d * 6.0 + z, o + d * (len - head) + z);
+            let tip = o + d * len + z;
+            let c = rgb(FRONT_COL, 1.0);
+            let up = v3(0.0, 0.0, 1.0);
+            let tris = [
+                [s0 + n * w, b + n * w, b - n * w], [s0 + n * w, b - n * w, s0 - n * w],
+                [b + n * head * 0.7, tip, b - n * head * 0.7],
+            ];
+            for t in tris.into_iter().filter(|_| crate::sthc::tc_mode()) {
+                for k in [[0, 1, 2], [0, 2, 1]] {
+                    for i in k {
+                        push_lit(&mut lit, t[i], up, c, false);
+                    }
+                }
+            }
             let len = if ed.tool == Tool::Origin { 32.0 } else { 20.0 };
             for (axis, dir) in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)].into_iter().enumerate() {
                 line3(&mut f.overlay, o, o + dir * len, rgb(AXIS_COL[axis], 1.0));
@@ -1276,6 +1410,29 @@ fn bisect_tint(delete_mode: bool, doomed_side: bool, contrast: [f32; 3]) -> Opti
     })
 }
 
+fn luma(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// A wireframe color that always reads against the 2D views' background: a
+/// brush whose own color is too close to it (a black brush on the dark
+/// background, a pale one on a light background) is drawn lighter or darker,
+/// keeping its hue, until it stands out.
+pub(crate) fn legible(c: [f32; 3], bg: [f32; 3]) -> [f32; 3] {
+    const MIN: f32 = 0.32;
+    let (lc, lb) = (luma(c), luma(bg));
+    if (lc - lb).abs() >= MIN {
+        return c;
+    }
+    // towards white on a dark background, towards black on a light one
+    // (whichever side has the room)
+    let up = if lb + MIN <= 0.95 { true } else if lb - MIN >= 0.0 { false } else { lb < 0.5 };
+    let (to, want) = if up { ([1.0f32; 3], lb + MIN) } else { ([0.0f32; 3], lb - MIN) };
+    let lt = luma(to);
+    let t = if (lt - lc).abs() < 1e-5 { 1.0 } else { ((want - lc) / (lt - lc)).clamp(0.0, 1.0) };
+    mix(c, to, t)
+}
+
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
@@ -1358,4 +1515,26 @@ unsafe fn program(g: &Gl, vs: &str, fs: &str) -> Result<Prog, String> {
         (g.GetUniformLocation)(p, c.as_ptr())
     };
     Ok(Prog { id: p, mvp: loc("u_mvp"), stripes: loc("u_stripes"), use_tex: loc("u_use_tex"), tex: loc("u_tex"), alpha: loc("u_alpha"), nd: loc("u_nd"), nd_col: loc("u_nd_col"), nd_flow: loc("u_nd_flow"), anim: loc("u_anim"), pulse: loc("u_pulse") })
+}
+
+#[cfg(test)]
+mod legible_tests {
+    use super::{legible, luma};
+
+    #[test]
+    fn wireframes_never_vanish_into_the_background() {
+        let dark_bg = [0.08, 0.11, 0.14];
+        let light_bg = [0.93, 0.93, 0.9];
+        let mid_bg = [0.5, 0.5, 0.5];
+        for bg in [dark_bg, light_bg, mid_bg, [0.0; 3], [1.0; 3]] {
+            for c in [[0.0f32; 3], [1.0; 3], [0.05, 0.02, 0.0], [0.5, 0.5, 0.5], [0.55, 0.64, 0.88], [0.4, 0.0, 0.0], [0.0, 0.0, 1.0]] {
+                let o = legible(c, bg);
+                assert!((luma(o) - luma(bg)).abs() >= 0.31, "{c:?} on {bg:?} gave {o:?}");
+            }
+        }
+        // a color that already stands out is left alone
+        assert_eq!(legible([0.55, 0.64, 0.88], dark_bg), [0.55, 0.64, 0.88]);
+        // black on the dark background keeps no hue to speak of, but is no longer black
+        assert!(luma(legible([0.0; 3], dark_bg)) > 0.4);
+    }
 }

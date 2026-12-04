@@ -26,6 +26,8 @@ mkdir -p "$OUT"
 cp "target/$TARGET/release/bonk.exe" "$OUT/"
 mkdir -p "$OUT/icons"
 cp assets/tools/*.svg "$OUT/icons/"
+mkdir -p "$OUT/icons/tc"   # Towns & Cities mode has its own set
+cp assets/tools/tc/*.svg "$OUT/icons/tc/"
 
 # Qt and its plugins (platforms is required; the rest are nice to have)
 for m in Core Gui Widgets OpenGL OpenGLWidgets Svg; do

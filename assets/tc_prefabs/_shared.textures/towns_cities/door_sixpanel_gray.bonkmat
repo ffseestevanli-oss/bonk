@@ -1,0 +1,8 @@
+// Bonk! material properties for door_sixpanel_gray.png
+"BonkMaterial"
+{
+	"surfaceprop" "wood"
+	"phong" "1"
+	"phongboost" "0.5"
+	"phongexp" "14"
+}

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- Towns & Cities style: flat colour on an off-white sticker outline (assets/gen_tool_icons.py) -->
+  <path d="M30 8 L52 19.0 L52 41.0 L30 52 L8 41.0 L8 19.0 Z" fill="#f4f1ea" stroke="#f4f1ea" stroke-width="6" stroke-linejoin="round"/><path d="M30 8 L52 19.0 L30 30 L8 19.0 Z" fill="#ecdcb8"/><path d="M8 19.0 L30 30 L30 52 L8 41.0 Z" fill="#b5824e"/><path d="M30 30 L52 19.0 L52 41.0 L30 52 Z" fill="#d9c8a4"/><circle cx="51" cy="50" r="9.5" fill="#f4f1ea"/><circle cx="51" cy="50" r="7" fill="#f2b33d"/><path d="M47.15 50 H54.85 M51 46.15 V53.85" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

@@ -707,6 +707,10 @@ write_icon && ok "$APP_ID.svg"
 if [ -d "$SRC/assets/tools" ]; then
     mkdir -p "$OUT/icons"
     install -m 644 "$SRC"/assets/tools/*.svg "$OUT/icons/" && ok "icons/ (tool panel)"
+    if [ -d "$SRC/assets/tools/tc" ]; then
+        mkdir -p "$OUT/icons/tc"
+        install -m 644 "$SRC"/assets/tools/tc/*.svg "$OUT/icons/tc/" && ok "icons/tc/ (tool panel, Towns & Cities mode)"
+    fi
 fi
 [ -f "$SRC/LICENSE" ] && install -m 644 "$SRC/LICENSE" "$OUT/LICENSE" && ok "LICENSE (GPL-3.0-or-later)"
 write_desktop "$OUT/Bonk.desktop" "$OUT/$APP_ID.svg" && ok "Bonk.desktop"

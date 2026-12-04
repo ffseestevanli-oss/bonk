@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Steventechno and the Bonk! contributors
-//! Compiles cpp/host.cpp against Qt6 and links it into the Rust binary.
+//! Compiles the Qt6 interface (cpp/host.cpp for Propper mode, cpp/tc/host.cpp
+//! for Towns & Cities mode, cpp/mode.cpp choosing) and links it into the Rust binary.
 //!
 //! Qt6 is located, in order, through:
 //!   1. the QMAKE environment variable (path to a Qt6 qmake),
@@ -93,13 +94,7 @@ fn find_qt() -> QtFlags {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=cpp/host.cpp");
-    println!("cargo:rerun-if-changed=cpp/guide.inc");
-    println!("cargo:rerun-if-changed=cpp/importer.inc");
-    println!("cargo:rerun-if-changed=cpp/spawnlist.inc");
-    println!("cargo:rerun-if-changed=cpp/prefabs.inc");
-    println!("cargo:rerun-if-changed=cpp/workshop.inc");
-    println!("cargo:rerun-if-changed=cpp/variants.inc");
+    println!("cargo:rerun-if-changed=cpp");
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=QMAKE");
@@ -115,30 +110,44 @@ fn main() {
 
     let qt = find_qt();
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let obj = out.join("host.o");
     let lib = out.join("libbonk_qt.a");
     let cxx = env::var("CXX").unwrap_or_else(|_| {
         if windows && cross { "x86_64-w64-mingw32-g++-posix" } else { "c++" }.to_string()
     });
     let ar = env::var("AR").unwrap_or_else(|_| if windows && cross { "x86_64-w64-mingw32-ar" } else { "ar" }.to_string());
 
-    let status = Command::new(&cxx)
-        .args(["-std=c++17", "-O2", "-Wall"])
-        .args(if windows { &["-Wa,-mbig-obj", "-DUNICODE", "-D_UNICODE"][..] } else { &["-fPIC"][..] })
-        .args(["-c", "cpp/host.cpp", "-o"])
-        .arg(&obj)
-        .args(&qt.cflags)
-        .args(env::var("CXXFLAGS").unwrap_or_default().split_whitespace())
-        // Lets `cargo run` find the tool icons in the source tree; installed
-        // builds use the icons/ folder next to the binary instead.
-        .arg(format!("-DBONK_ASSET_DIR=\"{}/assets\"", env::var("CARGO_MANIFEST_DIR").unwrap()))
-        .arg(format!("-DBONK_VERSION=\"{}\"", env::var("CARGO_PKG_VERSION").unwrap()))
-        .status()
-        .unwrap_or_else(|e| panic!("failed to run C++ compiler '{cxx}': {e}"));
-    assert!(status.success(), "compiling cpp/host.cpp failed");
+    // One object per mode's interface (File → Mode, see cpp/mode.h), plus the
+    // small one that picks between them. Compiled side by side: each is big.
+    let units = [("cpp/host.cpp", "host.o"), ("cpp/tc/host.cpp", "host_tc.o"), ("cpp/mode.cpp", "mode.o")];
+    let mut jobs = Vec::new();
+    for (src, o) in units {
+        let child = Command::new(&cxx)
+            .args(["-std=c++17", "-O2", "-Wall"])
+            .args(if windows { &["-Wa,-mbig-obj", "-DUNICODE", "-D_UNICODE"][..] } else { &["-fPIC"][..] })
+            .args(["-c", src, "-o"])
+            .arg(out.join(o))
+            .args(&qt.cflags)
+            .args(env::var("CXXFLAGS").unwrap_or_default().split_whitespace())
+            // Lets `cargo run` find the tool icons in the source tree; installed
+            // builds use the icons/ folder next to the binary instead.
+            .arg(format!("-DBONK_ASSET_DIR=\"{}/assets\"", env::var("CARGO_MANIFEST_DIR").unwrap()))
+            .arg(format!("-DBONK_VERSION=\"{}\"", env::var("CARGO_PKG_VERSION").unwrap()))
+            .spawn()
+            .unwrap_or_else(|e| panic!("failed to run C++ compiler '{cxx}': {e}"));
+        jobs.push((src, child));
+    }
+    for (src, mut child) in jobs {
+        let status = child.wait().expect("waiting for the C++ compiler");
+        assert!(status.success(), "compiling {src} failed");
+    }
 
     let _ = std::fs::remove_file(&lib);
-    let status = Command::new(&ar).arg("crs").arg(&lib).arg(&obj).status().unwrap_or_else(|e| panic!("failed to run '{ar}': {e}"));
+    let status = Command::new(&ar)
+        .arg("crs")
+        .arg(&lib)
+        .args(units.iter().map(|(_, o)| out.join(o)))
+        .status()
+        .unwrap_or_else(|e| panic!("failed to run '{ar}': {e}"));
     assert!(status.success(), "ar failed");
 
     println!("cargo:rustc-link-search=native={}", out.display());
@@ -155,4 +164,8 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib={l}");
     }
     println!("cargo:rustc-link-lib=dylib=stdc++");
+    // Windows: the T&C title bars colour themselves through DWM
+    if windows {
+        println!("cargo:rustc-link-lib=dylib=dwmapi");
+    }
 }

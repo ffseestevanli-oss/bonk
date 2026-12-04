@@ -12,6 +12,8 @@ rm -rf "$OUT"
 mkdir -p "$OUT/icons"
 cp target/release/bonk.exe "$OUT/"
 cp assets/tools/*.svg "$OUT/icons/"
+mkdir -p "$OUT/icons/tc"   # Towns & Cities mode has its own set
+cp assets/tools/tc/*.svg "$OUT/icons/tc/"
 
 QTPLUG="$PREFIX/share/qt6/plugins"
 for p in platforms styles imageformats iconengines; do

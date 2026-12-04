@@ -69,6 +69,9 @@ pub fn write(ed: &Editor) -> String {
         kv(&mut o, 2, &format!("view{}", i + 1), &format!("{} {} {}", num(v.cx), num(v.cy), num(v.zoom)));
     }
     kv(&mut o, 2, "show_mannequins", if ed.show_entities { "1" } else { "0" });
+    if crate::sthc::tc_mode() || ed.show_tc_grid {
+        kv(&mut o, 2, "show_tc_grid", if ed.show_tc_grid { "1" } else { "0" });
+    }
     o.push_str("\t}\n");
     kv(&mut o, 1, "origin", &vec3(ed.doc.origin));
     if !ed.doc.model_path.is_empty() {
@@ -76,6 +79,9 @@ pub fn write(ed: &Editor) -> String {
     }
     if ed.doc.mass > 0.0 {
         kv(&mut o, 1, "mass", &num(ed.doc.mass));
+    }
+    if ed.doc.piece != crate::sthc::Piece::default() {
+        kv(&mut o, 1, "tc_piece", &ed.doc.piece.serialize());
     }
     for (m, props) in &ed.doc.mat_overrides {
         kv(&mut o, 1, "material_override", &format!("{}|{}", m, props));
@@ -322,11 +328,13 @@ pub struct Loaded {
     pub camera: Option<(V3, f32, f32)>,
     pub views: [Option<(f32, f32, f32)>; 3],
     pub show_entities: Option<bool>,
+    pub show_tc_grid: Option<bool>,
     pub layers: Vec<Layer>,
     pub active_layer: u32,
     pub origin: V3,
     pub model_path: String,
     pub mass: f32,
+    pub piece: crate::sthc::Piece,
     pub mat_overrides: Vec<(String, String)>,
     pub groups: Vec<Group>,
     pub variants: crate::variants::Variants,
@@ -355,11 +363,13 @@ pub fn read(text: &str) -> Result<Loaded, String> {
         camera: None,
         views: [None; 3],
         show_entities: None,
+        show_tc_grid: None,
         layers: Vec::new(),
         active_layer: 0,
         origin: V3::default(),
         model_path: String::new(),
         mass: 0.0,
+        piece: Default::default(),
         mat_overrides: Vec::new(),
         groups: Vec::new(),
         variants: Default::default(),
@@ -384,6 +394,7 @@ pub fn read(text: &str) -> Result<Loaded, String> {
                             out.views[i] = floats(&s, 3, &k).ok().map(|v| (v[0], v[1], v[2]));
                         }
                         "show_mannequins" => out.show_entities = Some(flag(&s)),
+                        "show_tc_grid" => out.show_tc_grid = Some(flag(&s)),
                         _ => {}
                     }
                 }
@@ -394,6 +405,7 @@ pub fn read(text: &str) -> Result<Loaded, String> {
             }
             ("model_path", Val::Str(s)) => out.model_path = s.trim().to_string(),
             ("mass", Val::Str(s)) => out.mass = s.trim().parse().unwrap_or(0.0),
+            ("tc_piece", Val::Str(s)) => out.piece = crate::sthc::Piece::parse(&s),
             ("material_override", Val::Str(s)) => {
                 if let Some((m, p)) = s.split_once('|') {
                     out.mat_overrides.push((m.trim().to_string(), p.to_string()));
@@ -553,6 +565,10 @@ fn read_brush(items: Vec<(String, Val)>) -> Result<(Brush, bool), String> {
         let hi = verts.iter().fold(verts[0], |a, &p| a.max(p));
         let base = v3((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, lo.z);
         let mut b = Brush::new_entity(id, kind, base, rot[2]);
+        if kind == Entity::Wall {
+            b.rot[0] = rot[0]; // its length
+            b.place_entity(base);
+        }
         b.layer = layer;
         return Ok((b, false));
     }
@@ -597,11 +613,15 @@ pub fn apply(ed: &mut Editor, l: Loaded) -> usize {
     ed.doc.replace_all(brushes, l.layers, l.active_layer, l.origin);
     ed.doc.model_path = l.model_path;
     ed.doc.mass = l.mass;
+    ed.doc.piece = l.piece;
     ed.doc.mat_overrides = l.mat_overrides;
     ed.doc.groups = l.groups;
     ed.doc.prune_groups();
     ed.doc.variants = l.variants;
     ed.doc.prune_variants();
+    if let Some(v) = l.show_tc_grid {
+        ed.show_tc_grid = v && crate::sthc::tc_mode(); // Propper mode has no button to turn it off again
+    }
     if let Some(v) = l.show_entities {
         ed.show_entities = v;
     }
