@@ -2,7 +2,7 @@
 
 All notable changes to Bonk! Model Prop-inator!, newest first.
 
-## Unreleased
+## 1.0 Beta 9
 
 - **Modes:** **File → Mode** picks **Propper** (the default: props compiled with studiomdl) or
   **Towns & Cities** (Lua pieces for Steventechno's Towns & Cities, until now the separate T&C
