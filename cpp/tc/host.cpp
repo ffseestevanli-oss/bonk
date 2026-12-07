@@ -60,6 +60,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QGridLayout>
+#include <QTabBar>
 #include <QMimeData>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -193,6 +194,7 @@ void bonk_texture_set(const char *name, int w, int h, const unsigned char *rgba)
 void bonk_texture_remove(const char *name);
 void bonk_texture_clear();
 void bonk_texture_alpha(const char *name, int mode, float reference);
+void bonk_texture_look(const char *name, float reflect, const char *reflectMask, int glow, const char *glowMask, float shine, float shineExp, const char *shineMask);
 const char *bonk_model_path();
 const char *bonk_mat_override(const char *name);
 void bonk_set_mat_override(const char *name, const char *props);
@@ -3708,6 +3710,8 @@ private:
 
 /// What goes into a texture's VMT. Saved next to the image as <name>.bonkmat
 /// (so it travels with the file), or inside a model as an override.
+#include "../masks.inc"
+
 struct MatProps {
     QString shader = QStringLiteral("VertexLitGeneric");
     QString surfaceprop;          // empty = engine default
@@ -3738,6 +3742,7 @@ struct MatProps {
     double envAutoContrast = 1.5; // how hard that mask separates shiny from dull
     QString selfillumMask;        // $selfillummask
     QString phongExpTex;          // $phongexponenttexture
+    bool phongMasked = false;     // a shine mask (made in Bonk) goes in the base texture's alpha
     // moving materials
     bool scroll = false;          // TextureScroll proxy
     double scrollRate = 0.25;     // texture widths per second
@@ -3788,6 +3793,7 @@ struct MatProps {
         add("envautok", QString::number(envAutoContrast));
         add("selfillummask", selfillumMask);
         add("phongexptex", phongExpTex);
+        add("phongmask", QString::number(phongMasked));
         add("scroll", QString::number(scroll));
         add("scrollrate", QString::number(scrollRate));
         add("scrollangle", QString::number(scrollAngle));
@@ -3835,6 +3841,7 @@ struct MatProps {
             else if (k == QStringLiteral("envautok")) p.envAutoContrast = v.toDouble();
             else if (k == QStringLiteral("selfillummask")) p.selfillumMask = v;
             else if (k == QStringLiteral("phongexptex")) p.phongExpTex = v;
+            else if (k == QStringLiteral("phongmask")) p.phongMasked = v.toInt();
             else if (k == QStringLiteral("scroll")) p.scroll = v.toInt();
             else if (k == QStringLiteral("scrollrate")) p.scrollRate = v.toDouble();
             else if (k == QStringLiteral("scrollangle")) p.scrollAngle = v.toDouble();
@@ -3942,6 +3949,8 @@ struct MatProps {
             if (!phongExpTex.isEmpty()) line(QStringLiteral("$phongexponenttexture"), tex(phongExpTex));
             else line(QStringLiteral("$phongexponent"), num(phongExp));
             line(QStringLiteral("$phongfresnelranges"), QStringLiteral("[0.2 0.6 1]"));
+            // the shine mask, in the base texture's alpha (only when nothing else uses that alpha)
+            if (phongMasked && transparency == 0 && envMask != 1 && !(selfillum && selfillumMask.isEmpty())) line(QStringLiteral("$basemapalphaphongmask"), QStringLiteral("1"));
         }
         if (envmap && envMask == 3 && !envMaskTex.isEmpty()) line(QStringLiteral("$envmapmask"), tex(envMaskTex));
         if (selfillum && !selfillumMask.isEmpty() && sh == QStringLiteral("VertexLitGeneric")) line(QStringLiteral("$selfillummask"), tex(selfillumMask));
@@ -4392,6 +4401,35 @@ public:
         detailMode = new QComboBox;
         detailMode->addItems({QStringLiteral("0: darken / lighten (default)"), QStringLiteral("1: add"), QStringLiteral("2: translucent detail"),
                               QStringLiteral("3: blend by base alpha"), QStringLiteral("4: multiply by detail alpha")});
+        // masks made in Bonk: which parts reflect, glow or shine
+        {
+            auto *mb = new QGroupBox(QStringLiteral("Masks: which parts reflect, glow or shine"));
+            auto *mg = new QGridLayout(mb);
+            for (int k = 0; k < 3; ++k) {
+                maskThumb[k] = new QLabel;
+                maskThumb[k]->setFixedSize(40, 40);
+                maskThumb[k]->setFrameShape(QFrame::StyledPanel);
+                maskThumb[k]->setAlignment(Qt::AlignCenter);
+                maskInfo[k] = new QLabel;
+                auto *edit = new QPushButton(QStringLiteral("Edit Mask…"));
+                edit->setAutoDefault(false);
+                edit->setToolTip(QStringLiteral("Paint or select (by color, marquee, lasso, magic wand) where the %1 shows").arg(masks::kindName(k).toLower()));
+                maskClear[k] = new QPushButton(QStringLiteral("Clear"));
+                maskClear[k]->setAutoDefault(false);
+                mg->addWidget(new QLabel(QStringLiteral("<b>%1</b>").arg(masks::kindName(k))), k, 0);
+                mg->addWidget(maskThumb[k], k, 1);
+                mg->addWidget(maskInfo[k], k, 2);
+                mg->addWidget(edit, k, 3);
+                mg->addWidget(maskClear[k], k, 4);
+                mg->setColumnStretch(2, 1);
+                QObject::connect(edit, &QPushButton::clicked, this, [this, k] { editMasks(k); });
+                QObject::connect(maskClear[k], &QPushButton::clicked, this, [this, k] {
+                    setMask(k, QImage());
+                    changed();
+                });
+            }
+            mf->addRow(mb);
+        }
         mf->addRow(QStringLiteral("Normal map"), bump);
         mf->addRow(isNormal);
         auto *envRow = new QHBoxLayout;
@@ -4528,6 +4566,42 @@ public:
         resize(920, 600);
     }
 
+
+public:
+    /// Developer aid (screenshots): open the mask editor, act on it, grab it,
+    /// apply, grab this dialog, and save as OK would. Actions, |-separated:
+    /// tab:K  pick:X,Y[,add|cut]  rect:X,Y,W,H[,add|cut]  ellipse:X,Y,W,H[,add|cut]
+    /// brush:X1,Y1,X2,Y2  eraser:X1,Y1,X2,Y2  undo
+    void devMasks(const QString &actions, const QString &shot) {
+        const QImage tex(imageFile);
+        masks::Editor ed(this, key, tex, maskNow, 0);
+        auto mode = [](const QString &w) { return w == QStringLiteral("add") ? masks::Add : w == QStringLiteral("cut") ? masks::Cut : masks::Replace; };
+        for (const QString &a : actions.split(QLatin1Char('|'), Qt::SkipEmptyParts)) {
+            const QString cmd = a.section(QLatin1Char(':'), 0, 0);
+            const QStringList v = a.section(QLatin1Char(':'), 1).split(QLatin1Char(','));
+            auto n = [&](int i) { return v.value(i).toDouble(); };
+            if (cmd == QStringLiteral("tab")) ed.devTab(v.value(0).toInt());
+            else if (cmd == QStringLiteral("pick")) ed.devPick(QPoint(int(n(0)), int(n(1))), mode(v.value(2)));
+            else if (cmd == QStringLiteral("rect")) ed.devShape(masks::Rect, QRectF(n(0), n(1), n(2), n(3)), mode(v.value(4)));
+            else if (cmd == QStringLiteral("ellipse")) ed.devShape(masks::Ellipse, QRectF(n(0), n(1), n(2), n(3)), mode(v.value(4)));
+            else if (cmd == QStringLiteral("brush")) ed.devStroke(masks::Brush, QPointF(n(0), n(1)), QPointF(n(2), n(3)));
+            else if (cmd == QStringLiteral("eraser")) ed.devStroke(masks::Eraser, QPointF(n(0), n(1)), QPointF(n(2), n(3)));
+            else if (cmd == QStringLiteral("undo")) ed.devUndo();
+        }
+        ed.devTab(0);
+        ed.show();
+        for (int i = 0; i < 5; ++i) QApplication::processEvents();
+        ed.grab().save(shot + QStringLiteral(".maskeditor.png"));
+        ed.devApply();
+        for (int k = 0; k < 3; ++k)
+            if (ed.touched[k]) setMask(k, ed.result[k]);
+        changed();
+        findChild<QTabWidget *>()->setCurrentIndex(1);
+        show();
+        for (int i = 0; i < 5; ++i) QApplication::processEvents();
+        grab().save(shot + QStringLiteral(".maps.png"));
+        save();
+    }
 private:
     QString key, imageFile, pool, custom;
     QString gameTex, gameBump;
@@ -4542,6 +4616,78 @@ private:
     QLabel *warn, *framesLabel, *customNote;
     QPushButton *backBtn;
     bool loading = false;
+    // masks: what's on disk, and what Edit Mask… changed (written on OK)
+    QLabel *maskThumb[3], *maskInfo[3];
+    QPushButton *maskClear[3];
+    QImage maskNow[3];
+    bool maskEdited[3] = {false, false, false};
+    bool shineMasked = false;
+
+    void showMask(int k) {
+        const QImage &m = maskNow[k];
+        maskThumb[k]->setPixmap(m.isNull() ? QPixmap() : QPixmap::fromImage(m.scaled(38, 38, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)));
+        maskThumb[k]->setText(m.isNull() ? QStringLiteral("none") : QString());
+        static const char *on[] = {"reflects where it's white", "glows where it's white", "shines where it's white"};
+        static const char *off[] = {"no mask: the whole surface reflects", "no mask: the image's alpha decides", "no mask: the whole surface shines"};
+        maskInfo[k]->setText(QString::fromLatin1(m.isNull() ? off[k] : on[k]) + (maskEdited[k] ? QStringLiteral(" · not saved yet") : QString()));
+        maskClear[k]->setEnabled(!m.isNull());
+    }
+
+    /// A mask changed (null = removed): the settings that use it follow.
+    void setMask(int k, const QImage &m) {
+        maskNow[k] = m;
+        maskEdited[k] = true;
+        const QString mk = masks::keyFor(key, k);
+        loading = true;
+        if (k == masks::Reflect) {
+            if (!m.isNull()) {
+                envmap->setChecked(true);
+                envMask->setCurrentIndex(3);
+                pick(envMaskTex, mk);
+            } else if (envMaskTex->currentData().toString() == mk) {
+                envMask->setCurrentIndex(0);
+                pick(envMaskTex, QString());
+            }
+        } else if (k == masks::Glow) {
+            if (!m.isNull()) {
+                selfillum->setChecked(true);
+                pick(selfillumMask, mk);
+            } else if (selfillumMask->currentData().toString() == mk) {
+                pick(selfillumMask, QString());
+            }
+        } else {
+            shineMasked = !m.isNull();
+            if (shineMasked) phong->setChecked(true);
+        }
+        loading = false;
+        showMask(k);
+    }
+
+    void editMasks(int start) {
+        const QImage tex(imageFile);
+        if (tex.isNull()) {
+            QMessageBox::warning(this, windowTitle(), QStringLiteral("Couldn't read %1").arg(imageFile));
+            return;
+        }
+        masks::Editor ed(this, key, tex, maskNow, start);
+        if (ed.exec() != QDialog::Accepted) return;
+        for (int k = 0; k < 3; ++k)
+            if (ed.touched[k]) setMask(k, ed.result[k]);
+        changed();
+    }
+
+    /// Write the edited masks next to the texture. False (with a message) on failure.
+    bool writeMasks() {
+        for (int k = 0; k < 3; ++k) {
+            if (!maskEdited[k]) continue;
+            if (!masks::save(imageFile, k, maskNow[k])) {
+                QMessageBox::warning(this, windowTitle(), QStringLiteral("Couldn't save %1").arg(masks::fileFor(imageFile, k)));
+                return false;
+            }
+            maskEdited[k] = false;
+        }
+        return true;
+    }
 
     static void pick(QComboBox *c, const QString &k) {
         int i = c->findData(k);
@@ -4577,6 +4723,7 @@ private:
         p.phongBoost = boost->value();
         p.phongExp = exponent->value();
         p.phongExpTex = phongExpTex->currentData().toString();
+        p.phongMasked = shineMasked && !maskNow[masks::Shine].isNull();
         p.detail = detail->currentData().toString();
         p.detailScale = detailScale->value();
         p.detailBlend = detailBlend->value();
@@ -4616,6 +4763,15 @@ private:
         boost->setValue(p.phongBoost);
         exponent->setValue(p.phongExp);
         pick(phongExpTex, p.phongExpTex);
+        shineMasked = p.phongMasked;
+        {
+            QImage onDisk[3];
+            masks::load(imageFile, onDisk);
+            for (int k = 0; k < 3; ++k) {
+                if (!maskEdited[k]) maskNow[k] = onDisk[k];
+                showMask(k);
+            }
+        }
         pick(detail, p.detail);
         detailScale->setValue(p.detailScale);
         detailBlend->setValue(p.detailBlend);
@@ -4691,11 +4847,16 @@ private:
         else if (p.envMask == 3 && p.envmap && p.envMaskTex.isEmpty()) w = QStringLiteral("Pick a mask texture for the reflections.");
         else if (p.selfillum && p.shader != QStringLiteral("VertexLitGeneric")) w = QStringLiteral("This shader is already fullbright, so Glows does nothing.");
         else if (p.pulse == 2 && p.transparency != 2) w = QStringLiteral("Pulsing transparency needs Transparency: Translucent.");
+        else if (!maskNow[masks::Shine].isNull() && !p.phong) w = QStringLiteral("There's a shine mask, but Shine ($phong) is off.");
+        else if (!maskNow[masks::Shine].isNull() && (p.transparency != 0 || p.envMask == 1 || (p.selfillum && p.selfillumMask.isEmpty())))
+            w = QStringLiteral("The shine mask goes in the texture's alpha, which %1 already uses: the whole surface shines.")
+                    .arg(p.transparency ? QStringLiteral("transparency") : p.envMask == 1 ? QStringLiteral("the reflection mask") : QStringLiteral("Glows (without a glow mask)"));
         warn->setText(w);
         warn->setVisible(!w.isEmpty());
     }
 
     void save() {
+        if (!writeMasks()) return;
         MatProps p = gather();
         QByteArray k = key.toUtf8();
         if (overrideBox->isChecked()) {
@@ -5055,6 +5216,7 @@ public:
         QImage rgba = img.convertToFormat(QImage::Format_RGBA8888);
         MatProps p = MatProps::loadSidecar(e.file);
         int flags = (p.isNormalMap ? 1 : 0) | (p.transparency == 1 ? 2 : 0);
+        if (p.phongMasked && p.phong && p.transparency == 0 && p.envMask != 1 && !(p.selfillum && p.selfillumMask.isEmpty())) rgba = masks::withShineAlpha(rgba, e.file);
         QByteArray path = rustPath(e.vtf.isEmpty() ? vtfPath(e.key) : e.vtf);
         if (p.frames > 1) {
             // an animation strip: one VTF frame per strip cell (AnimatedTexture)
@@ -5539,6 +5701,7 @@ public:
             unconverted += !e.converted;
             if (mode == QStringLiteral("@") && f.isEmpty()) continue;
             if (otherModels(e.key)) continue;
+            if (masks::isMaskKey(e.key)) continue; // made in the mask editor: shown on their texture's Maps tab
             if (browse && e.group != dir) continue;
             if (!f.isEmpty() && !e.key.contains(f) && !QFileInfo(e.rel).completeBaseName().toLower().contains(f)) continue;
             const bool over = !QString::fromUtf8(bonk_mat_override(e.key.toUtf8().constData())).isEmpty();
@@ -8371,6 +8534,13 @@ public:
             bonk_texture_alpha(k.constData(), p.transparency, float(p.alphaRef));
             bonk_texture_anim(k.constData(), e.frames, float(p.fps), p.scroll ? float(p.scrollRate) : 0.0f, float(p.scrollAngle),
                               p.pulse, float(p.pulseMin), float(p.pulseMax), float(p.pulsePeriod));
+            // reflection, glow and shine for the 3D view, with their masks
+            const QByteArray rm = (p.envmap && p.envMask == 3 ? p.envMaskTex : QString()).toUtf8();
+            const QByteArray gm = p.selfillumMask.toUtf8();
+            const QByteArray sm = (p.phongMasked ? masks::keyFor(e.key, masks::Shine) : QString()).toUtf8();
+            bonk_texture_look(k.constData(), p.envmap ? float(p.envTint) : 0.0f, rm.constData(),
+                              p.selfillum && p.shader == QStringLiteral("VertexLitGeneric") ? 1 : 0, gm.constData(),
+                              p.phong && p.shader == QStringLiteral("VertexLitGeneric") ? float(p.phongBoost) : 0.0f, float(p.phongExp), sm.constData());
         }
     }
 

@@ -24,6 +24,44 @@ thread_local! {
     static ALPHA: RefCell<HashMap<String, (u8, f32)>> = RefCell::new(HashMap::new());
     /// Moving materials for the 3D view (scrolling, pulsing, animated frames)
     static ANIM: RefCell<HashMap<String, Anim>> = RefCell::new(HashMap::new());
+    /// What a material does besides its color, for the 3D view (reflection, glow, shine)
+    static LOOK: RefCell<HashMap<String, Look>> = RefCell::new(HashMap::new());
+}
+
+/// Reflection, glow and shine, each optionally limited by a mask texture
+/// (the material name of a grayscale image: white = full effect).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Look {
+    /// $envmaptint strength (0 = no reflection)
+    pub reflect: f32,
+    pub reflect_mask: String,
+    /// $selfillum
+    pub glow: bool,
+    pub glow_mask: String,
+    /// $phongboost (0 = no shine) and $phongexponent
+    pub shine: f32,
+    pub shine_exp: f32,
+    pub shine_mask: String,
+}
+
+impl Look {
+    pub fn is_plain(&self) -> bool {
+        self.reflect <= 0.0 && !self.glow && self.shine <= 0.0
+    }
+}
+
+pub fn set_look(name: &str, l: Look) {
+    LOOK.with(|m| {
+        if l.is_plain() {
+            m.borrow_mut().remove(name);
+        } else {
+            m.borrow_mut().insert(name.to_string(), l);
+        }
+    });
+}
+
+pub fn look(name: &str) -> Option<Look> {
+    LOOK.with(|m| m.borrow().get(name).cloned())
 }
 
 /// How a material moves, as the game would show it.
