@@ -4105,6 +4105,14 @@ impl Editor {
             return 0;
         }
         self.message = None;
+        if self.tool == Tool::Vertex && !self.vsel.is_empty() {
+            // vertices picked in the 3D view move on their own
+            let orig = self.doc.selected_brushes();
+            let sel = self.vsel.clone();
+            let mut changed = repeat;
+            self.apply_vertex_move(&orig, &sel, d, &mut changed);
+            return flags::ALL;
+        }
         let orig = self.doc.selected_brushes();
         let mut changed = repeat;
         self.translate_brushes(&orig, d, &mut changed);
@@ -7221,6 +7229,12 @@ mod tests {
         e.mouse_press(0, sx, sy, button::LEFT, 0);
         assert_eq!(e.vsel, vec![(a, p)]);
         assert_eq!(e.doc.selection, vec![a]);
+        // arrows in the 3D view nudge just that vertex
+        e.nudge_3d((0, -1), true, false);
+        let b = e.doc.brush(a).unwrap();
+        assert!(b.has_vertex(p - v3(1.0, 0.0, 0.0)) && !b.has_vertex(p), "the picked vertex moved");
+        assert!(b.has_vertex(v3(-32.0, -32.0, -32.0)) && b.has_vertex(v3(-32.0, 32.0, 32.0)), "the others stay");
+        assert_eq!(b.verts.len(), 8);
     }
 
     #[test]
