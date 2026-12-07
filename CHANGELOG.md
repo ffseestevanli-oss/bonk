@@ -4,6 +4,9 @@ All notable changes to Bonk! Model Prop-inator!, newest first.
 
 ## Next release
 
+- **Pick vertices in the 3D view:** with the Vertex tool, clicking a vertex handle in the 3D view selects
+  just that one vertex (Ctrl adds or removes). Only handles you can actually see are picked, never ones
+  behind a brush or close by, and hidden handles are drawn as faint outlines. Arrow keys then nudge it.
 - **New tool keys:** every tool has a letter, shown on its button: **N** Block, **V** Vertex (press again
   to switch vertex select on / off), **B** Bisect (again cycles its modes), **O** Origin and **P** Paint.
   The number keys 1–6 keep working.
