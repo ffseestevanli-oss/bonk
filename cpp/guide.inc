@@ -395,7 +395,7 @@ QList<GuidePage> guidePages() {
         p.see = {QStringLiteral("textures"), QStringLiteral("material")};
     }
     {
-        GuidePage &p = page(QStringLiteral("material"), GD, QStringLiteral("Material Properties"), QStringLiteral("material vmt shader surfaceprop transparent alpha reflection envmap phong normal bump detail mask preset override scroll pulse sine animated proxy monitorscreen"));
+        GuidePage &p = page(QStringLiteral("material"), GD, QStringLiteral("Material Properties"), QStringLiteral("material vmt shader surfaceprop transparent alpha reflection envmap phong normal bump detail mask preset override scroll pulse sine animated proxy monitorscreen mask masks marquee lasso wand brush selfillummask envmapmask basemapalphaphongmask glass windows"));
         p.html = QStringLiteral("<p>Double-click a texture in the picker to set what goes into its VMT, in four tabs:</p><ul>"
                                 "<li><b>Basics:</b> preset (monitor, sign, glass), shader (VertexLitGeneric, UnlitGeneric, MonitorScreen), "
                                 "surface type (footsteps, bullet impacts), transparency, double-sided, glow and its mask.</li>"
@@ -409,7 +409,26 @@ QList<GuidePage> guidePages() {
                                 "Generated returns to the settings).</p>"
                                 "<p>Settings are kept next to the image in a .bonkmat file, so they travel with the texture. <b>Only this model</b> "
                                 "stores an override inside the open model instead.</p>");
-        p.subs = {{QStringLiteral("Hand-edited VMTs"), QStringLiteral("<p>Bonk writes the VMTs when it compiles. If you edit one by hand, Bonk notices "
+        p.subs = {{QStringLiteral("Masks: which parts reflect, glow or shine"),
+                   QStringLiteral("<p>A texture can reflect, glow or shine in places only: the glass in a window frame, the lit "
+                                  "windows of a building, the chrome on a car. The <b>Maps</b> tab has a row for each with <b>Edit "
+                                  "Mask…</b>, which opens the mask editor: the texture with the mask over it in pink.</p><ul>"
+                                  "<li><b>Rectangle</b> (M), <b>Ellipse</b> (E) and <b>Lasso</b> (L) select areas.</li>"
+                                  "<li><b>Pick Color</b> (I) selects every pixel like the one clicked: hue counts more than "
+                                  "brightness, so shaded glass is caught and gray frames aren't. <b>Tolerance</b> and <b>Softness</b> "
+                                  "adjust the last pick.</li>"
+                                  "<li><b>Magic Wand</b> (W) selects the connected area of that color.</li>"
+                                  "<li><b>Brush</b> (B) and <b>Eraser</b> (X) paint the selection on and off.</li></ul>"
+                                  "<p>Everything builds one selection, and the selection is the mask. A plain drag or click starts "
+                                  "over; hold <b>Shift</b> to add, <b>Alt</b> to cut out. Each action is a step in the <b>History</b>: "
+                                  "Ctrl+Z / Ctrl+Shift+Z, or click a step. Invert (Ctrl+I), Select All (Ctrl+A) and Clear (Ctrl+D) are "
+                                  "steps too. Reflection, Glow and Shine each have their own mask and history.</p>"
+                                  "<p>Masks are saved next to the texture (<i>name</i>_mask_reflect.png, _mask_glow, _mask_shine; the "
+                                  "Texture Picker doesn't list them) when you press OK, and the 3D view shows them. Compiling writes "
+                                  "reflection as <tt>$envmapmask</tt>, glow as <tt>$selfillummask</tt> and shine in the texture's alpha "
+                                  "(<tt>$basemapalphaphongmask</tt>), so a shine mask can't be used with transparency or a "
+                                  "reflection mask in the base alpha.</p>")},
+                  {QStringLiteral("Hand-edited VMTs"), QStringLiteral("<p>Bonk writes the VMTs when it compiles. If you edit one by hand, Bonk notices "
                                                                       "and leaves it alone from then on; delete it to let Bonk write it again.</p>")}};
         p.see = {QStringLiteral("compiling"), QStringLiteral("textures")};
     }

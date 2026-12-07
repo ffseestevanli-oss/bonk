@@ -31,6 +31,7 @@ pub const COMPILE_STATUS: u32 = 0x8B81;
 pub const LINK_STATUS: u32 = 0x8B82;
 pub const TEXTURE_2D: u32 = 0x0DE1;
 pub const TEXTURE0: u32 = 0x84C0;
+pub const TEXTURE1: u32 = 0x84C1;
 pub const RGBA: u32 = 0x1908;
 pub const RGBA8: i32 = 0x8058;
 pub const UNSIGNED_BYTE: u32 = 0x1401;

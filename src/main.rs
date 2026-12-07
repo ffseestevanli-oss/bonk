@@ -1674,6 +1674,25 @@ pub extern "C" fn bonk_texture_alpha(name: *const c_char, mode: c_int, reference
     texstore::set_alpha(&n, mode.clamp(0, 2) as u8, reference);
 }
 
+/// What a material does in the 3D view besides its color: reflection strength
+/// ($envmaptint), glow ($selfillum), shine boost and exponent ($phong), each
+/// with an optional mask texture's material name ("" = whole surface; for glow,
+/// "" = the image's alpha, as in game).
+#[no_mangle]
+pub extern "C" fn bonk_texture_look(name: *const c_char, reflect: f32, reflect_mask: *const c_char, glow: c_int, glow_mask: *const c_char,
+                                    shine: f32, shine_exp: f32, shine_mask: *const c_char) {
+    let n = path_arg(name).unwrap_or_default();
+    texstore::set_look(&n, texstore::Look {
+        reflect: reflect.max(0.0),
+        reflect_mask: path_arg(reflect_mask).unwrap_or_default(),
+        glow: glow != 0,
+        glow_mask: path_arg(glow_mask).unwrap_or_default(),
+        shine: shine.max(0.0),
+        shine_exp: shine_exp.max(1.0),
+        shine_mask: path_arg(shine_mask).unwrap_or_default(),
+    });
+}
+
 /// How a material moves in the 3D view: frames stacked in its image (and their
 /// fps), TextureScroll (rate in texture widths per second, angle in degrees),
 /// and Sine pulsing (mode 0 off, 1 brightness, 2 alpha; min, max, period).
