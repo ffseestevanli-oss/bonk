@@ -86,7 +86,11 @@ out vec4 v_col;
 out float v_stripe;
 out vec2 v_uv;
 out float v_light;
+out vec3 v_nrm;
+out vec3 v_pos;
 void main() {
+    v_nrm = a_nrm;
+    v_pos = a_pos;
     vec3 l = normalize(vec3(0.35, 0.55, 0.75));
     float d = max(dot(a_nrm, l), 0.0);
     // Slightly different base shade per axis, Hammer-style, so flat faces read clearly.
@@ -104,7 +108,17 @@ in vec4 v_col;
 in float v_stripe;
 in vec2 v_uv;
 in float v_light;
+in vec3 v_nrm;
+in vec3 v_pos;
 uniform float u_use_tex;
+// reflection, glow and shine: x reflection strength, y glow (0/1), z shine boost, w shine exponent
+uniform vec4 u_look;
+uniform vec3 u_eye;
+// which effects have a mask texture (units 1, 2, 3)
+uniform vec3 u_has_mask;
+uniform sampler2D u_mask_r;
+uniform sampler2D u_mask_g;
+uniform sampler2D u_mask_s;
 uniform sampler2D u_tex;
 // textures' transparency: x = 0 opaque, 1 alpha test (y = reference), 2 translucent
 uniform vec2 u_alpha;
@@ -150,6 +164,33 @@ void main() {
         }
         if (u_alpha.x > 0.5 && u_alpha.x < 1.5 && t.a < u_alpha.y) discard;
         c.rgb *= t.rgb * 1.25 * u_pulse.x;
+        if (u_look.x > 0.0 || u_look.y > 0.5 || u_look.z > 0.0) {
+            vec3 n = normalize(v_nrm);
+            vec3 v = normalize(u_eye - v_pos);
+            vec2 muv = u_anim.x > 1.5 ? vec2(uv.x, (fract(uv.y) + u_anim.y) / u_anim.x) : uv;
+            // glow: full brightness where the mask (or, without one, the image's alpha) says
+            if (u_look.y > 0.5) {
+                float m = u_has_mask.y > 0.5 ? texture(u_mask_g, muv).r : t.a;
+                c.rgb = mix(c.rgb, t.rgb * 1.1 * u_pulse.x, m);
+            }
+            // reflection: a sky above, a dark ground below, added where the mask is white
+            if (u_look.x > 0.0) {
+                float m = u_has_mask.x > 0.5 ? texture(u_mask_r, muv).r : 1.0;
+                vec3 r = reflect(-v, n);
+                vec3 sky = mix(vec3(0.62, 0.66, 0.70), vec3(0.55, 0.72, 0.98), clamp(r.z * 1.4 + 0.2, 0.0, 1.0));
+                vec3 env = mix(vec3(0.20, 0.19, 0.17), sky, smoothstep(-0.12, 0.06, r.z));
+                env *= 0.75 + 0.25 * sin(r.x * 7.0 + r.y * 4.0);
+                c.rgb += env * u_look.x * m * 1.6;
+            }
+            // shine: a highlight from the view's light
+            if (u_look.z > 0.0) {
+                float m = u_has_mask.z > 0.5 ? texture(u_mask_s, muv).r : 1.0;
+                // a light over the viewer's shoulder, so the highlight moves as you look around
+                vec3 l = normalize(v + vec3(0.25, 0.2, 0.55));
+                float sp = pow(max(dot(n, normalize(l + v)), 0.0), max(u_look.w, 1.0));
+                c.rgb += vec3(sp * min(u_look.z, 8.0) * 0.18 * m);
+            }
+        }
         if (u_alpha.x > 1.5) c.a *= t.a;
         c.a *= u_pulse.y;
     }
@@ -169,6 +210,10 @@ struct Prog {
     nd_flow: i32,
     anim: i32,
     pulse: i32,
+    look: i32,
+    eye: i32,
+    has_mask: i32,
+    mask: [i32; 3],
 }
 
 pub struct Renderer {
@@ -433,11 +478,42 @@ impl Renderer {
     }
 
     unsafe fn draw_lit_tex(&self, mvp: &M4, data: &[f32], tex: u32, alpha: (u8, f32), anim: Option<(texstore::Anim, f32)>) {
+        self.draw_lit_tex_look(mvp, data, tex, alpha, anim, None);
+    }
+
+    /// Like draw_lit_tex, with the material's reflection / glow / shine seen from `eye`.
+    unsafe fn draw_lit_tex_look(&self, mvp: &M4, data: &[f32], tex: u32, alpha: (u8, f32), anim: Option<(texstore::Anim, f32)>, look: Option<(&texstore::Look, V3)>) {
         if data.is_empty() {
             return;
         }
         let g = &self.gl;
         (g.UseProgram)(self.lit.id);
+        let mut bound = [0u32; 3];
+        match look {
+            Some((l, eye)) => {
+                (g.Uniform4f)(self.lit.look, l.reflect, if l.glow { 1.0 } else { 0.0 }, l.shine, l.shine_exp);
+                (g.Uniform3f)(self.lit.eye, eye.x, eye.y, eye.z);
+                let mut has = [0.0f32; 3];
+                for (i, m) in [&l.reflect_mask, &l.glow_mask, &l.shine_mask].into_iter().enumerate() {
+                    if m.is_empty() {
+                        continue;
+                    }
+                    if let Some(id) = self.texture(m) {
+                        has[i] = 1.0;
+                        bound[i] = id;
+                        (g.Uniform1i)(self.lit.mask[i], 1 + i as i32);
+                        (g.ActiveTexture)(gl::TEXTURE1 + i as u32);
+                        (g.BindTexture)(gl::TEXTURE_2D, id);
+                    }
+                }
+                (g.ActiveTexture)(gl::TEXTURE0);
+                (g.Uniform3f)(self.lit.has_mask, has[0], has[1], has[2]);
+            }
+            None => {
+                (g.Uniform4f)(self.lit.look, 0.0, 0.0, 0.0, 1.0);
+                (g.Uniform3f)(self.lit.has_mask, 0.0, 0.0, 0.0);
+            }
+        }
         (g.Uniform1f)(self.lit.use_tex, 1.0);
         (g.Uniform2f)(self.lit.alpha, alpha.0 as f32, alpha.1);
         match anim {
@@ -458,6 +534,14 @@ impl Renderer {
         (g.UseProgram)(self.lit.id);
         (g.Uniform1f)(self.lit.use_tex, 0.0);
         (g.Uniform2f)(self.lit.alpha, 0.0, 0.0);
+        (g.Uniform4f)(self.lit.look, 0.0, 0.0, 0.0, 1.0);
+        for (i, id) in bound.into_iter().enumerate() {
+            if id != 0 {
+                (g.ActiveTexture)(gl::TEXTURE1 + i as u32);
+                (g.BindTexture)(gl::TEXTURE_2D, 0);
+            }
+        }
+        (g.ActiveTexture)(gl::TEXTURE0);
         (g.BindTexture)(gl::TEXTURE_2D, 0);
     }
 
@@ -1312,7 +1396,8 @@ impl Renderer {
         for (name, (tex, data)) in textured.iter() {
             let a = texstore::alpha(name);
             if a.0 != 2 {
-                self.draw_lit_tex(&mvp, data, *tex, a, texstore::anim(name).map(|an| (an, ed.time)));
+                let look = texstore::look(name);
+                self.draw_lit_tex_look(&mvp, data, *tex, a, texstore::anim(name).map(|an| (an, ed.time)), look.as_ref().map(|l| (l, cam.pos)));
             }
         }
         self.draw_flat(&mvp, &f.edges, gl::LINES);
@@ -1345,7 +1430,8 @@ impl Renderer {
         for (name, (tex, data)) in textured.iter() {
             let a = texstore::alpha(name);
             if a.0 == 2 {
-                self.draw_lit_tex(&mvp, data, *tex, a, texstore::anim(name).map(|an| (an, ed.time)));
+                let look = texstore::look(name);
+                self.draw_lit_tex_look(&mvp, data, *tex, a, texstore::anim(name).map(|an| (an, ed.time)), look.as_ref().map(|l| (l, cam.pos)));
             }
         }
         self.draw_lit(&mvp, &glass);
@@ -1514,7 +1600,8 @@ unsafe fn program(g: &Gl, vs: &str, fs: &str) -> Result<Prog, String> {
         let c = CString::new(n).unwrap();
         (g.GetUniformLocation)(p, c.as_ptr())
     };
-    Ok(Prog { id: p, mvp: loc("u_mvp"), stripes: loc("u_stripes"), use_tex: loc("u_use_tex"), tex: loc("u_tex"), alpha: loc("u_alpha"), nd: loc("u_nd"), nd_col: loc("u_nd_col"), nd_flow: loc("u_nd_flow"), anim: loc("u_anim"), pulse: loc("u_pulse") })
+    Ok(Prog { id: p, mvp: loc("u_mvp"), stripes: loc("u_stripes"), use_tex: loc("u_use_tex"), tex: loc("u_tex"), alpha: loc("u_alpha"), nd: loc("u_nd"), nd_col: loc("u_nd_col"), nd_flow: loc("u_nd_flow"), anim: loc("u_anim"), pulse: loc("u_pulse"),
+        look: loc("u_look"), eye: loc("u_eye"), has_mask: loc("u_has_mask"), mask: [loc("u_mask_r"), loc("u_mask_g"), loc("u_mask_s")] })
 }
 
 #[cfg(test)]

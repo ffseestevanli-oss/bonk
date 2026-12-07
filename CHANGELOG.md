@@ -2,8 +2,21 @@
 
 All notable changes to Bonk! Model Prop-inator!, newest first.
 
-## Next release
+## 1.0 Beta 10
 
+- **Masks: reflect, glow or shine in places only.** Material Properties → Maps has a row each for
+  Reflection, Glow and Shine with **Edit Mask…**: a mask editor over the texture. **Rectangle**,
+  **Ellipse** and **Lasso** marquees, **Pick Color** (hue counts more than brightness, so shaded
+  glass is caught and gray frames aren't; Tolerance and Softness adjust the last pick), **Magic
+  Wand**, **Brush** and **Eraser** all build one selection, and that selection is the mask: a plain
+  drag starts over, **Shift** adds, **Alt** cuts out. Every action is a step in the **History**
+  (Ctrl+Z / Ctrl+Shift+Z, or click a step); Invert, Select All and Clear too. Views: Texture, Mask or
+  a pink Overlay, with marching ants on the selection and an in-game preview.
+- Masks are saved next to the texture (`name_mask_reflect.png`, `_mask_glow`, `_mask_shine`, kept
+  out of the Texture Picker) and compiled as `$envmapmask`, `$selfillummask` and, for shine, the
+  texture's alpha with `$basemapalphaphongmask`.
+- **The 3D view shows reflection, glow and shine**, masks included: reflections of a sky and ground
+  that follow the camera, glow at full brightness, and a highlight over your shoulder.
 - **New tool keys:** every tool has a letter, shown on its button: **N** Block, **V** Vertex (press again
   to switch vertex select on / off), **B** Bisect (again cycles its modes), **O** Origin and **P** Paint.
   The number keys 1–6 keep working.
