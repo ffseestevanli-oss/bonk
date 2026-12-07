@@ -1214,7 +1214,6 @@ impl Editor {
     }
 
     /// Where a world point lands in the 3D view, in pixels (the inverse of persp_ray).
-    #[allow(dead_code)]
     pub fn persp_project(&self, p: V3) -> Option<(f32, f32)> {
         let (w, h) = self.persp_size;
         let d = p - self.cam.pos;
@@ -1304,6 +1303,50 @@ impl Editor {
             }
         }
         Self::nearest_group(cands)
+    }
+
+    /// Whether nothing solid sits between the 3D camera and a world point, so
+    /// its vertex handle can be seen (and clicked) in the 3D view.
+    pub fn visible_in_3d(&self, p: V3) -> bool {
+        let o = self.cam.pos;
+        let to = p - o;
+        let dist = to.len();
+        if dist < 1e-3 {
+            return true;
+        }
+        let d = to * (1.0 / dist);
+        // a brush the ray enters clearly before reaching the point hides it;
+        // the point's own brushes are entered at the point itself
+        let eps = 0.25 + dist * 1e-4;
+        !self.doc.brushes.iter().filter(|b| self.pickable(b)).any(|b| {
+            geom::ray_convex_face(o, d, &b.faces).is_some_and(|(t, _)| t > 1e-3 && t < dist - eps)
+        })
+    }
+
+    /// The one vertex under a pixel of the 3D view: the visible handle nearest
+    /// the cursor (then nearest the camera). Hidden vertices, and other handles
+    /// nearby or stacked behind it, are never picked along with it.
+    /// `any`: vertices of every brush you can click, not just selected ones.
+    fn hit_vertex_3d(&self, x: f32, y: f32, any: bool) -> Option<(u32, V3)> {
+        let r = VERTEX_PX + 3.0;
+        let mut best: Option<(f32, f32, u32, V3)> = None;
+        for b in self.doc.brushes.iter().filter(|b| (self.doc.is_selected(b.id) || (any && self.pickable(b))) && b.entity.is_none()) {
+            for &p in &b.verts {
+                let Some((sx, sy)) = self.persp_project(p) else { continue };
+                if (sx - x).abs() > r || (sy - y).abs() > r {
+                    continue;
+                }
+                let px = ((sx - x).powi(2) + (sy - y).powi(2)).sqrt();
+                let depth = (p - self.cam.pos).len();
+                if best.is_some_and(|(bp, bd, _, _)| px > bp + 0.5 || (px > bp - 0.5 && depth >= bd)) {
+                    continue;
+                }
+                if self.visible_in_3d(p) {
+                    best = Some((px, depth, b.id, p));
+                }
+            }
+        }
+        best.map(|(_, _, id, p)| (id, p))
     }
 
     /// Edge midpoints of selected brushes under a screen point (returns endpoints).
@@ -2696,6 +2739,29 @@ impl Editor {
                     let m = self.doc.brush(fk.0).map(|b| b.faces[fk.1].material.clone()).unwrap_or_default();
                     self.message = Some(format!("Face: {}  (right-click paints it on other faces)", if m.is_empty() { "none" } else { material_display(&m) }));
                     return flags::ALL | flags::TOOL;
+                }
+                Tool::Vertex if !self.alt => {
+                    // a click takes the one visible vertex under the cursor (Ctrl adds / removes)
+                    if let Some((bid, p)) = self.hit_vertex_3d(px, py, self.vertex_pick) {
+                        let at = self.vsel.iter().position(|&(i, q)| i == bid && (q - p).len() < 1e-3);
+                        match (ctrl, at) {
+                            (true, Some(i)) => {
+                                self.vsel.remove(i);
+                            }
+                            (true, None) => self.vsel.push((bid, p)),
+                            (false, _) => self.vsel = vec![(bid, p)],
+                        }
+                        if !self.doc.is_selected(bid) {
+                            self.doc.selection.push(bid);
+                        }
+                        return flags::ALL;
+                    }
+                    if !ctrl {
+                        self.vsel.clear();
+                    }
+                    if self.vertex_pick {
+                        return flags::ALL;
+                    }
                 }
                 _ => {}
             }
@@ -7101,6 +7167,60 @@ mod tests {
         assert_eq!(e.doc.selection, vec![id]);
         e.mouse_press(0, 5.0, 5.0, button::LEFT, 0);
         assert!(e.doc.selection.is_empty());
+    }
+
+    #[test]
+    fn click_in_3d_vertex_tool_picks_one_visible_vertex() {
+        let mut e = editor();
+        let a = e.doc.add_brush(v3(-32.0, -32.0, -32.0), v3(32.0, 32.0, 32.0));
+        e.cam = Camera { pos: v3(-256.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0 };
+        // a second brush whose corner sits exactly behind a's front corner on screen
+        let front = v3(-32.0, 32.0, 32.0);
+        let k = (96.0 + 256.0) / 224.0;
+        let hidden_corner = v3(96.0, 32.0 * k, 32.0 * k);
+        let b = e.doc.add_brush(hidden_corner, hidden_corner + v3(64.0, 64.0, 64.0));
+        e.doc.selection = vec![a, b];
+        e.tool = Tool::Vertex;
+        assert!(e.visible_in_3d(front));
+        assert!(!e.visible_in_3d(v3(32.0, 32.0, 32.0)), "the cube's far corner is behind it");
+        assert!(!e.visible_in_3d(hidden_corner));
+
+        let (sx, sy) = e.persp_project(front).unwrap();
+        let (hx, hy) = e.persp_project(hidden_corner).unwrap();
+        assert!((sx - hx).abs() < 0.5 && (sy - hy).abs() < 0.5, "stacked on screen");
+        e.mouse_press(0, sx + 1.0, sy - 1.0, button::LEFT, 0);
+        assert_eq!(e.vsel, vec![(a, front)], "only the front vertex, nothing behind or nearby");
+        assert_eq!(e.doc.selection, vec![a, b], "brush selection kept");
+
+        // Ctrl adds another visible vertex, Ctrl again removes it
+        let other = v3(-32.0, -32.0, 32.0);
+        let (ox, oy) = e.persp_project(other).unwrap();
+        e.mouse_press(0, ox, oy, button::LEFT, mods::CTRL);
+        assert_eq!(e.vsel, vec![(a, front), (a, other)]);
+        e.mouse_press(0, ox, oy, button::LEFT, mods::CTRL);
+        assert_eq!(e.vsel, vec![(a, front)]);
+
+        // a hidden vertex can't be clicked: its spot (away from visible ones) picks nothing
+        let back = v3(32.0, -32.0, -32.0);
+        let (bx, by) = e.persp_project(back).unwrap();
+        assert!(e.hit_vertex_3d(bx, by, false).is_none_or(|(_, p)| e.visible_in_3d(p)));
+        // a click on empty sky clears the vertices
+        e.mouse_press(0, 2.0, 2.0, button::LEFT, 0);
+        assert!(e.vsel.is_empty());
+    }
+
+    #[test]
+    fn vertex_select_in_3d_takes_vertices_of_unselected_brushes() {
+        let mut e = editor();
+        let a = e.doc.add_brush(v3(-32.0, -32.0, -32.0), v3(32.0, 32.0, 32.0));
+        e.cam = Camera { pos: v3(-256.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0 };
+        e.tool = Tool::Vertex;
+        e.vertex_pick = true;
+        let p = v3(-32.0, 32.0, -32.0);
+        let (sx, sy) = e.persp_project(p).unwrap();
+        e.mouse_press(0, sx, sy, button::LEFT, 0);
+        assert_eq!(e.vsel, vec![(a, p)]);
+        assert_eq!(e.doc.selection, vec![a]);
     }
 
     #[test]

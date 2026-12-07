@@ -1360,6 +1360,7 @@ impl Renderer {
             let o = M4::ortho(0.0, w, h, 0.0, -1.0, 1.0);
             let mut q = Vec::new();
             let mut ol = Vec::new();
+            let mut hidden = Vec::new();
             for br in ed.doc.brushes.iter().filter(|b| is_sel(b.id) && b.entity.is_none()) {
                 for &p in &br.verts {
                     if let Some(n) = mvp.project(p) {
@@ -1367,13 +1368,22 @@ impl Renderer {
                             continue;
                         }
                         let (sx, sy) = ((n.x * 0.5 + 0.5) * w, (0.5 - n.y * 0.5) * h);
-                        let c = if ed.vertex_selected(br.id, p) { [1.0, 0.2, 0.2, 1.0] } else { [1.0, 1.0, 1.0, 1.0] };
+                        let sel = ed.vertex_selected(br.id, p);
+                        if !ed.visible_in_3d(p) {
+                            // hidden behind a solid: a faint outline (it can't be clicked here)
+                            let s = VERTEX_PX - 1.0;
+                            let c = if sel { [0.6, 0.15, 0.15, 1.0] } else { [0.45, 0.45, 0.45, 1.0] };
+                            rect2(&mut hidden, sx - s, sy - s, sx + s, sy + s, c);
+                            continue;
+                        }
+                        let c = if sel { [1.0, 0.2, 0.2, 1.0] } else { [1.0, 1.0, 1.0, 1.0] };
                         let s = VERTEX_PX;
                         quad2(&mut q, sx - s, sy - s, sx + s, sy + s, c);
                         rect2(&mut ol, sx - s, sy - s, sx + s, sy + s, [0.0, 0.0, 0.0, 1.0]);
                     }
                 }
             }
+            self.draw_flat(&o, &hidden, gl::LINES);
             self.draw_flat(&o, &q, gl::TRIANGLES);
             self.draw_flat(&o, &ol, gl::LINES);
         }
