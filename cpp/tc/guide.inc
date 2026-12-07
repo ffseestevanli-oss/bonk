@@ -41,7 +41,7 @@ QString guideKbd(const QString &k) {
     return out.join(QStringLiteral(" / "));
 }
 
-QList<GuidePage> guidePages(bool hammer) {
+QList<GuidePage> guidePages() {
     QList<GuidePage> g;
     const QString MK = QStringLiteral("Mouse & Keyboard"), GD = QStringLiteral("Guides");
     auto page = [&](const QString &id, const QString &sec, const QString &title, const QString &kw) -> GuidePage & {
@@ -53,31 +53,29 @@ QList<GuidePage> guidePages(bool hammer) {
     {
         GuidePage &p = page(QStringLiteral("tools"), MK, QStringLiteral("Tools & hotkeys"), QStringLiteral("tool keys hotkeys shortcuts hammer panel dock layout mannequin car measurement buddies"));
         p.keys = {{QStringLiteral("1"), QStringLiteral("Selection tool")},
-                  {QStringLiteral("2"), QStringLiteral("Block tool: draw new brushes")},
-                  {QStringLiteral("3"), QStringLiteral("Vertex tool")},
-                  {QStringLiteral("4 / B"), QStringLiteral("Bisect tool; press again to cycle Split → Split & Delete smaller → larger side")},
-                  {QStringLiteral("5"), QStringLiteral("Origin tool: place the model origin; its green arrow is the piece's front")},
-                  {QStringLiteral("6"), QStringLiteral("Face Select & Paint")},
-                  {QStringLiteral("T"), QStringLiteral("Texture Picker: show it, bring it to the front, or hide it")},
+                  {QStringLiteral("Esc"), QStringLiteral("Cancel what's in progress; else deselect and go back to the Selection tool")},
+                  {QStringLiteral("N / 2"), QStringLiteral("Block tool: draw new brushes")},
+                  {QStringLiteral("V / 3"), QStringLiteral("Vertex tool; press again to switch vertex select on / off")},
+                  {QStringLiteral("B / 4"), QStringLiteral("Bisect tool; press again to cycle Split → Split & Delete smaller → larger side")},
+                  {QStringLiteral("O / 5"), QStringLiteral("Origin tool: place the model origin; its green arrow is the piece's front")},
+                  {QStringLiteral("P / 6"), QStringLiteral("Paint: face select & paint, with the Texture Picker brought up; again puts the picker away")},
+                  {QStringLiteral("I"), QStringLiteral("Ignore Groups on / off (Ctrl+W too)")},
+                  {QStringLiteral("Shift+B"), QStringLiteral("Box select; again switches instant ↔ select + Enter")},
                   {QStringLiteral("F1"), QStringLiteral("This guide, open at the page for the tool you're using")},
                   {QStringLiteral("F9"), QStringLiteral("Export to Towns & Cities")},
                   {QStringLiteral("J"), QStringLiteral("Join the selected brushes into one")},
-                  {QStringLiteral("A"), QStringLiteral("2D views: Axis Lock on / off (Advanced mode)")},
+                  {QStringLiteral("Shift+A"), QStringLiteral("2D views: Axis Lock on / off (Advanced mode)")},
                   {QStringLiteral("Shift+Z"), QStringLiteral("The 3D view fills the views' area; again for all four")},
                   {QStringLiteral("F4"), QStringLiteral("The 3D view full screen, nothing else; again to come back")},
                   {QStringLiteral("`"), QStringLiteral("Walk mode: walk the model on its collision, first person")},
-                  {QStringLiteral("mouse 4 / mouse 5"), QStringLiteral("Back / forward side buttons: Selection tool / Face Select & Paint")}};
-        if (hammer)
-            p.keys += {{QStringLiteral("Shift+S / Shift+B / Shift+V / Shift+X"), QStringLiteral("Hammer-style: Selection / Block / Vertex / Bisect")},
-                       {QStringLiteral("Shift+A"), QStringLiteral("Hammer-style: Texture Picker")}};
+                  {QStringLiteral("mouse 4 / mouse 5"), QStringLiteral("Back / forward side buttons: Selection tool / Paint")}};
         p.html = QStringLiteral("<p>The tool panel on the left shows every tool; right-click it to choose Icons, List or Compact list. "
-                                "%1</p>").arg(hammer ? QStringLiteral("Hammer-style keys are on (Settings → Tools &amp; keys), so Shift+S/B/V/X/A work too.")
-                                                     : QStringLiteral("Settings → Tools &amp; keys can add Hammer's Shift+S / B / V / X / A as well."));
+                                "Every tool has a letter (shown on its button) and a number key.</p>");
         p.subs = {{QStringLiteral("Simple and Advanced"), QStringLiteral("<p>Bonk starts in <b>Simple</b> mode, which keeps the panel short: no Vertex "
                                                                          "select, Origin tool or Axis Lock, the selection box takes what it touches, no "
                                                                          "Prefabs or Variants, no Import VMF, and collision shows solid. "
                                                                          "Settings → Editing → <b>Advanced mode</b> brings everything back.</p>"
-                                                                         "<p>While you edit a collision layer, Paint and Texture step aside (they don't apply "
+                                                                         "<p>While you edit a collision layer, Paint steps aside (they don't apply "
                                                                          "to collision); Paint switches to Select.</p>")},
                   {QStringLiteral("Panels"), QStringLiteral("<p>Every panel is a dock: drag its title bar to another edge, onto another panel to make tabs, "
                                                             "or out to float it. Window → Reset Layout puts them back: tools on the left, Texture Picker and "
@@ -132,7 +130,8 @@ QList<GuidePage> guidePages(bool hammer) {
                   {QStringLiteral("H"), QStringLiteral("Hide the selection for now; H with nothing selected shows it again")},
                   {QStringLiteral("Ctrl+D"), QStringLiteral("Deselect, anywhere")},
                   {QStringLiteral("Ctrl+A"), QStringLiteral("Select all")},
-                  {QStringLiteral("Esc"), QStringLiteral("Cancel what's in progress, else deselect")},
+                  {QStringLiteral("Esc"), QStringLiteral("Cancel what's in progress, else deselect and go back to the Selection tool")},
+                  {QStringLiteral("Shift+B"), QStringLiteral("Box select; again switches instant ↔ select + Enter")},
                   {QStringLiteral("Shift+Ctrl+drag"), QStringLiteral("3D view: paint a selection across brushes (or faces)")},
                   {QStringLiteral("Delete"), QStringLiteral("Delete the selection")}};
         p.html = QStringLiteral("<p>Deselecting can be undone with Ctrl+Z, so a stray D never loses a careful selection.</p>"
@@ -148,8 +147,8 @@ QList<GuidePage> guidePages(bool hammer) {
                                                                    "then Enter selects (Ctrl+Enter adds).</li></ul>"
                                                                    "<p>The box takes every brush it touches; the <b>Box</b> button under Selection Options "
                                                                    "switches it to only brushes fully inside.</p>")},
-                  {QStringLiteral("Selection Options"), QStringLiteral("<p>Three toggles at the bottom of the tool panel: <b>Ignore Groups</b> (Ctrl+W), "
-                                                                       "<b>Box: Touching / Inside</b>, and <b>Axis Lock</b> for G and Shift moves.</p>")},
+                  {QStringLiteral("Selection Options"), QStringLiteral("<p>Three toggles at the bottom of the tool panel: <b>Ignore Groups</b> (I or Ctrl+W), "
+                                                                       "<b>Box: Touching / Inside</b>, and <b>Axis Lock</b> (Shift+A in a 2D view) for G and Shift moves.</p>")},
                   {QStringLiteral("Resize handles"), QStringLiteral("<p>A selected brush shows square handles in the 2D views: drag one to resize "
                                                                     "from that edge or corner. Click the brush again for round rotate handles.</p>")},
                   {QStringLiteral("Painting a selection"), QStringLiteral("<p>In the 3D view, Shift+Ctrl+drag across brushes: starting on an unselected brush "
@@ -258,12 +257,12 @@ QList<GuidePage> guidePages(bool hammer) {
     }
     {
         GuidePage &p = page(QStringLiteral("vertices"), MK, QStringLiteral("Vertices & Bisect"), QStringLiteral("vertex vertices edge bisect cut split clip delete"));
-        p.keys = {{QStringLiteral("3"), QStringLiteral("Vertex tool")},
+        p.keys = {{QStringLiteral("V / 3"), QStringLiteral("Vertex tool; again switches vertex select on / off")},
                   {QStringLiteral("drag"), QStringLiteral("Square handles move vertices, small yellow ones move edges")},
                   {QStringLiteral("Ctrl+click"), QStringLiteral("Add or remove a vertex")},
                   {QStringLiteral("Ctrl+A"), QStringLiteral("Select all vertices")},
                   {QStringLiteral("G / R / S (hold)"), QStringLiteral("With vertices selected: move them / turn them / scale them about their center")},
-                  {QStringLiteral("4 / B"), QStringLiteral("Bisect tool; again cycles Split → Split & Delete smaller side → larger side")},
+                  {QStringLiteral("B / 4"), QStringLiteral("Bisect tool; again cycles Split → Split & Delete smaller side → larger side")},
                   {QStringLiteral("F"), QStringLiteral("Flip the pending cut: the other side goes (Split: what stays selected)")},
                   {QStringLiteral("Enter"), QStringLiteral("Make the cut")},
                   {QStringLiteral("Shift (hold)"), QStringLiteral("Flip while you press Enter")}};
@@ -339,7 +338,7 @@ QList<GuidePage> guidePages(bool hammer) {
     }
     {
         GuidePage &p = page(QStringLiteral("textures"), GD, QStringLiteral("Textures & the Picker"), QStringLiteral("texture picker swatch import folder color resize zoom convert vtf drop dolphin hide other models filter missing moved relink find"));
-        p.keys = {{QStringLiteral("T"), QStringLiteral("Show / hide the Texture Picker")},
+        p.keys = {{QStringLiteral("P"), QStringLiteral("Paint, with the Texture Picker brought up; again puts the picker away")},
                   {QStringLiteral("click"), QStringLiteral("Make a swatch the current texture")},
                   {QStringLiteral("double-click"), QStringLiteral("Texture: Material Properties. Folder: open it")},
                   {QStringLiteral("Alt+click"), QStringLiteral("3D view: pick up a face's texture")},
@@ -347,7 +346,7 @@ QList<GuidePage> guidePages(bool hammer) {
                   {QStringLiteral("right-click"), QStringLiteral("Select faces using it, replace it, cut / copy / paste, rename, delete, new folder")},
                   {QStringLiteral("drop"), QStringLiteral("PNG / JPG files or folders from Dolphin: import them")}};
         p.html = QStringLiteral("<p><b>Apply</b> puts the current texture on the selected faces, or on every face of the selected brushes. "
-                                "Clicking a swatch also switches to Face Select &amp; Paint (Settings can turn that off).</p>");
+                                "Clicking a swatch also switches to Paint.</p>");
         p.subs = {{QStringLiteral("Folders"), QStringLiteral("<p>The picker works like a file manager: double-click a folder to open it, use the "
                                                              "breadcrumb to go back, drag swatches onto folders to move them. Moving or renaming a texture "
                                                              "updates every model in the project that uses it.</p>"
@@ -386,7 +385,8 @@ QList<GuidePage> guidePages(bool hammer) {
     }
     {
         GuidePage &p = page(QStringLiteral("face"), GD, QStringLiteral("Face Select & Paint"), QStringLiteral("face paint texture align shift scale rotate justify wrap lock fit nodraw new brush"));
-        p.keys = {{QStringLiteral("click"), QStringLiteral("Select a face (Ctrl adds / removes); its texture becomes current")},
+        p.keys = {{QStringLiteral("P / 6"), QStringLiteral("Paint, with the Texture Picker brought up; again puts the picker away")},
+                  {QStringLiteral("click"), QStringLiteral("Select a face (Ctrl adds / removes); its texture becomes current")},
                   {QStringLiteral("right-click"), QStringLiteral("Paint the current texture, aligned like the source face (at the crosshair while flying)")},
                   {QStringLiteral("right-drag"), QStringLiteral("Paint every face you sweep across, in one undo step (flying too: look around while holding it)")},
                   {QStringLiteral("Shift+right-click"), QStringLiteral("Paint the whole brush")},
@@ -521,7 +521,7 @@ QList<GuidePage> guidePages(bool hammer) {
         GuidePage &p = page(QStringLiteral("groups"), GD, QStringLiteral("Layers & Groups"), QStringLiteral("layer group ungroup ignore visual collision origin ghost"));
         p.keys = {{QStringLiteral("Ctrl+G"), QStringLiteral("Group the selection (groups can hold groups)")},
                   {QStringLiteral("Ctrl+U"), QStringLiteral("Ungroup one level")},
-                  {QStringLiteral("Ctrl+W"), QStringLiteral("Ignore groups: clicks pick single brushes")}};
+                  {QStringLiteral("I / Ctrl+W"), QStringLiteral("Ignore groups: clicks pick single brushes")}};
         p.html = QStringLiteral("<p><b>Layers:</b> click a layer to make it active (new brushes go there), double-click to select its contents, "
                                 "right-click (or F2) to set its name, delete it, or move / copy the selection onto it. A Visual or Collision "
                                 "heading with one layer under it names that layer too. The Show box hides a layer. "
@@ -796,9 +796,8 @@ public:
     }
 
     /// Rebuild for the current settings (the cheat sheet follows Hammer-style keys).
-    void build(bool hammer) {
-        pages = guidePages(hammer);
-        hammerKeys = hammer;
+    void build() {
+        pages = guidePages();
         const QSignalBlocker b(tree);
         tree->clear();
         QBrush dim = palette().brush(QPalette::PlaceholderText);
@@ -844,7 +843,6 @@ public:
 
 private:
     QList<GuidePage> pages;
-    bool hammerKeys = false;
     QLineEdit *find;
     QTreeWidget *tree;
     QListWidget *results;
@@ -893,7 +891,7 @@ private:
 
     QString cheatHtml() const {
         QString h = QStringLiteral("<a name='cheat'></a><div class='crumb'>Cheat sheet</div><h1>Cheat sheet</h1>"
-                                   "<p class='see'>Every key on one page%1.</p>").arg(hammerKeys ? QStringLiteral(", with Hammer-style keys") : QString());
+                                   "<p class='see'>Every key on one page.</p>");
         for (const GuidePage &p : pages) {
             if (p.keys.isEmpty()) continue;
             h += QStringLiteral("<h2>%1</h2>").arg(p.title.toHtmlEscaped()) + table(p.keys);

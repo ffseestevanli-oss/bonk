@@ -2,6 +2,22 @@
 
 All notable changes to Bonk! Model Prop-inator!, newest first.
 
+## Next release
+
+- **New tool keys:** every tool has a letter, shown on its button: **N** Block, **V** Vertex (press again
+  to switch vertex select on / off), **B** Bisect (again cycles its modes), **O** Origin and **P** Paint.
+  The number keys 1–6 keep working.
+- **Paint and Texture are one tool:** **P** (or 6, the Paint button, mouse 5) switches to Paint and brings
+  up the Texture Picker; pressed again with both up, it puts the picker away and stays in Paint. The
+  separate Texture button and **T** are gone (Window → Texture Picker still shows the palette on its own),
+  and clicking a swatch always switches to Paint.
+- **Esc** still cancels what's in progress first; otherwise one press drops any pending box or cut,
+  deselects (Ctrl+Z brings it back) and goes back to the Select tool.
+- **I** turns Ignore Groups on / off (Ctrl+W still works), **Shift+B** turns on box select and switches
+  it between instant and select + Enter, and **Shift+A** in a 2D view toggles Axis Lock (plain A no longer does).
+- **Hammer-style keybinds are gone:** Bonk has its own keys now, so the Shift+S / B / V / X / A option
+  is removed from Settings.
+
 ## 1.0 Beta 9
 
 - **Modes:** **File → Mode** picks **Propper** (the default: props compiled with studiomdl) or

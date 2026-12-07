@@ -159,7 +159,7 @@ int bonk_save(const char *path);
 int bonk_load(const char *path);
 const char *bonk_last_error();
 int bonk_is_dirty();
-void bonk_set_config(int nudge, int swap_alt, float grid_intensity, float r, float g, float b, float rot_snap, int hammer_keys);
+void bonk_set_config(int nudge, int swap_alt, float grid_intensity, float r, float g, float b, float rot_snap);
 int bonk_bisect_delete(); // the Bisect mode: 0 Split, 1 Split & Delete smaller, 2 larger
 unsigned long long bonk_layers_rev();
 int bonk_layer_count();
@@ -375,9 +375,7 @@ struct Prefs {
     bool greyTools = false;      // tool buttons: system accent (false) or plain gray
     bool rememberBisect = false; // keep the Bisect mode between sessions
     int bisectMode = 0;          // the remembered Bisect mode (0 split, 1 delete smaller, 2 delete larger)
-    bool hammerKeys = false;     // Hammer-style tool keys (Shift+S/B/V/X)
     bool applyOnClick = false;   // Texture Picker: clicking a swatch applies it
-    bool swatchSwitchesTool = true; // clicking a swatch switches to Face Select & Paint
     bool shiftClone = true;      // hold Shift and move to clone the selection
     bool pinCursor = true;       // pin the cursor while holding S / Shift / R
     bool selInsideOnly = false;  // selection box takes only brushes fully inside it (default: what it touches)
@@ -420,9 +418,7 @@ struct Prefs {
         greyTools = s.value("tools/greyButtons", false).toBool();
         rememberBisect = s.value("tools/rememberBisectMode", false).toBool();
         bisectMode = s.value("tools/bisectMode", s.value("tools/bisectDelete", false).toBool() ? 1 : 0).toInt();
-        hammerKeys = s.value("keys/hammerStyle", false).toBool();
         applyOnClick = s.value("picker/applyOnClick", false).toBool();
-        swatchSwitchesTool = s.value("picker/switchToFaceTool", true).toBool();
         shiftClone = s.value("editing/holdShiftClone", true).toBool();
         pinCursor = s.value("editing/pinCursor", true).toBool();
         selInsideOnly = s.value("editing/selectionBoxInsideOnly", false).toBool(); // (0.11: replaces selectionBoxTouching)
@@ -483,9 +479,7 @@ struct Prefs {
         s.setValue("view/background", bg.name());
         s.setValue("tools/greyButtons", greyTools);
         s.setValue("tools/rememberBisectMode", rememberBisect);
-        s.setValue("keys/hammerStyle", hammerKeys);
         s.setValue("picker/applyOnClick", applyOnClick);
-        s.setValue("picker/switchToFaceTool", swatchSwitchesTool);
         s.setValue("editing/holdShiftClone", shiftClone);
         s.setValue("editing/pinCursor", pinCursor);
         s.setValue("editing/selectionBoxInsideOnly", selInsideOnly);
@@ -527,7 +521,7 @@ struct Prefs {
     }
     void apply() const {
         bonk_set_fly(float(flyMin), float(flyMax), float(flyLerp));
-        bonk_set_config(nudge, swapAlt, gridIntensity / 100.0f, float(bg.redF()), float(bg.greenF()), float(bg.blueF()), float(rotSnap), hammerKeys);
+        bonk_set_config(nudge, swapAlt, gridIntensity / 100.0f, float(bg.redF()), float(bg.greenF()), float(bg.blueF()), float(rotSnap));
         bonk_set_shift_clone(shiftClone);
         bonk_set_sel_touch(!selInsideOnly);
         bonk_set_axis_lock(axisLock);
@@ -988,22 +982,15 @@ public:
         toolColor->addItem(QStringLiteral("System accent color"));
         toolColor->addItem(QStringLiteral("Plain gray"));
         rememberBisect = new QCheckBox(QStringLiteral("Remember the Bisect mode between sessions"));
-        hammerKeys = new QCheckBox(QStringLiteral("Hammer-style keybinds (Shift+S / B / V / X)"));
-        hammerKeys->setToolTip(QStringLiteral("Adds Hammer's tool shortcuts. The 1–4 keys keep working.\n"
-                                              "Shift+S switches to the Selection tool when S is released\n"
-                                              "without having been used for sizing."));
         tf->addRow(QStringLiteral("Tool buttons use"), toolColor);
         toolLayout = new QComboBox;
         toolLayout->addItems({QStringLiteral("Icons"), QStringLiteral("List"), QStringLiteral("Compact list")});
         tf->addRow(QStringLiteral("Tool panel layout"), toolLayout);
         tf->addRow(rememberBisect);
-        tf->addRow(hammerKeys);
         applyOnClick = new QCheckBox(QStringLiteral("Texture Picker: clicking a swatch applies it right away"));
         applyOnClick->setToolTip(QStringLiteral("Off: a click selects the material; Apply or double-click applies it.\n"
                                                 "On: a single click applies it."));
         startScreen = new QCheckBox(QStringLiteral("Show the start screen when Bonk opens"));
-        swatchTool = new QCheckBox(QStringLiteral("Texture Picker: clicking a swatch switches to Face Select && Paint"));
-        tf->addRow(swatchTool);
         tf->addRow(applyOnClick);
         tf->addRow(startScreen);
         askResize = new QCheckBox(QStringLiteral("Offer to resize images that aren't Source-sized when they're added"));
@@ -1300,9 +1287,7 @@ public:
         QObject::connect(rotSnap, &QComboBox::currentIndexChanged, this, [this] { p.rotSnap = rotSnap->currentData().toInt(); changed(); });
         QObject::connect(toolColor, &QComboBox::currentIndexChanged, this, [this](int i) { p.greyTools = i == 1; changed(); });
         QObject::connect(rememberBisect, &QCheckBox::toggled, this, [this](bool v) { p.rememberBisect = v; changed(); });
-        QObject::connect(hammerKeys, &QCheckBox::toggled, this, [this](bool v) { p.hammerKeys = v; changed(); });
         QObject::connect(applyOnClick, &QCheckBox::toggled, this, [this](bool v) { p.applyOnClick = v; changed(); });
-        QObject::connect(swatchTool, &QCheckBox::toggled, this, [this](bool v) { p.swatchSwitchesTool = v; changed(); });
         QObject::connect(startScreen, &QCheckBox::toggled, this, [this](bool v) { p.startScreen = v; changed(); });
         QObject::connect(grid, &QSlider::valueChanged, this, [this](int v) {
             p.gridIntensity = v;
@@ -1352,7 +1337,7 @@ private:
     QComboBox *proton;
     QSpinBox *budTris, *budVerts, *budMats, *budPieces, *flyMin, *flyMax;
     QDoubleSpinBox *flyLerp;
-    QCheckBox *nudge, *shiftClone, *pinCursor, *swapAlt, *rememberBisect, *hammerKeys, *applyOnClick, *startScreen, *swatchTool;
+    QCheckBox *nudge, *shiftClone, *pinCursor, *swapAlt, *rememberBisect, *applyOnClick, *startScreen;
     QComboBox *rotSnap, *toolColor;
     QSlider *grid, *brightness;
     QLabel *gridLabel, *preview;
@@ -1444,9 +1429,7 @@ private:
         rotSnap->setCurrentIndex(i < 0 ? 1 : i);
         toolColor->setCurrentIndex(v.greyTools ? 1 : 0);
         rememberBisect->setChecked(v.rememberBisect);
-        hammerKeys->setChecked(v.hammerKeys);
         applyOnClick->setChecked(v.applyOnClick);
-        swatchTool->setChecked(v.swatchSwitchesTool);
         startScreen->setChecked(v.startScreen);
         gmodPath->setText(v.gmodPath);
         proton->setCurrentIndex(std::max(0, proton->findData(v.protonPath)));
@@ -1748,32 +1731,31 @@ struct ToolDef {
     const char *icon;
     const char *label;
     const char *name;    // tooltip
-    int cmd;             // command to send, or -1 for a custom action
+    int cmd;             // command to send, or -1 for Paint (its own handler)
     int tool;            // bonk_tool() value that lights it up, or -1
-    const char *key;     // default badge
-    const char *hkey;    // badge with Hammer-style keys
+    const char *key;     // badge: the tool's key
 };
 
 const ToolDef kBrushTools[] = {
-    {"select", "Select", "Selection tool", CMD_TOOL_SELECT, 0, "1", "S"},
-    {"block", "Block", "Block tool", CMD_TOOL_BLOCK, 1, "2", "B"},
-    {"vertex", "Vertex", "Vertex tool", CMD_TOOL_VERTEX, 2, "3", "V"},
-    {"bisect-split", "Bisect", "Bisect tool", CMD_TOOL_BISECT, 3, "4", "X"},
+    {"select", "Select", "Selection tool", CMD_TOOL_SELECT, 0, "1"},
+    {"block", "Block", "Block tool", CMD_TOOL_BLOCK, 1, "N"},
+    {"vertex", "Vertex", "Vertex tool", CMD_TOOL_VERTEX, 2, "V"},
+    {"bisect-split", "Bisect", "Bisect tool", CMD_TOOL_BISECT, 3, "B"},
 };
 const ToolDef kEntityTools[] = {
-    {"mannequin", "Mannequin", "Scale mannequin (32 × 32 × 72, the player): click a surface to stand one on it", CMD_TOOL_MANNEQUIN, 4, "", ""},
-    {"car", "Car", "Car (176 × 96 × 80, about Half-Life 2's jeep): click a surface to park one there.\nMeasurement buddies are never compiled.", CMD_TOOL_CAR, 4, "", ""},
+    {"mannequin", "Mannequin", "Scale mannequin (32 × 32 × 72, the player): click a surface to stand one on it", CMD_TOOL_MANNEQUIN, 4, ""},
+    {"car", "Car", "Car (176 × 96 × 80, about Half-Life 2's jeep): click a surface to park one there.\nMeasurement buddies are never compiled.", CMD_TOOL_CAR, 4, ""},
 };
 const ToolDef kModelTools[] = {
-    {"origin", "Origin", "Origin tool: place the model origin", CMD_TOOL_ORIGIN, 5, "5", "5"},
-    {"face", "Paint", "Face Select & Paint: click faces to select, right-click to paint, drag to move the texture", CMD_TOOL_FACE, 6, "6", "6"},
-    {"texture", "Texture", "Texture Picker", -1, -1, "T", "A"},
+    {"origin", "Origin", "Origin tool: place the model origin", CMD_TOOL_ORIGIN, 5, "O"},
+    {"face", "Paint", "Paint: opens the Texture Picker; click faces to select, right-click to paint,\n"
+                      "drag to move the texture. Press again to put the picker away", -1, 6, "P"},
 };
 /// Toggles: lit while on
 const ToolDef kSelectionOptions[] = {
-    {"ignore-groups", "Ignore Groups", "Ignore Groups: clicks pick single brushes instead of their whole group", CMD_IGNORE_GROUPS, -1, "", ""},
-    {"box-touch", "Box: Touching", "Selection box", CMD_TOGGLE_BOX_TOUCH, -1, "", ""},
-    {"axis-lock", "Axis Lock", "Lock movement to axis: G / Shift moves stay on the axis you move along most", CMD_TOGGLE_AXIS_LOCK, -1, "", ""},
+    {"ignore-groups", "Ignore Groups", "Ignore Groups: clicks pick single brushes instead of their whole group", CMD_IGNORE_GROUPS, -1, ""},
+    {"box-touch", "Box: Touching", "Selection box", CMD_TOGGLE_BOX_TOUCH, -1, ""},
+    {"axis-lock", "Axis Lock", "Lock movement to axis: G / Shift moves stay on the axis you move along most", CMD_TOGGLE_AXIS_LOCK, -1, ""},
 };
 
 /// Left-hand panel: Brush Manipulation, Entities and Model Tools sections.
@@ -1785,8 +1767,8 @@ public:
     std::vector<Entry> entries;
     std::function<void(int)> layoutChosen; // right-click menu picked a layout
 
-    ToolPanel(std::function<void(int)> onCommand, std::function<void()> onTexture, int layoutMode, QWidget *parent = nullptr)
-        : QWidget(parent), onCommand(std::move(onCommand)), onTexture(std::move(onTexture)) {
+    ToolPanel(std::function<void(int)> onCommand, std::function<void()> onPaint, int layoutMode, QWidget *parent = nullptr)
+        : QWidget(parent), onCommand(std::move(onCommand)), onPaint(std::move(onPaint)) {
         setMinimumWidth(gCompact ? lowOr(120, 104) : 140);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
         setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1850,7 +1832,7 @@ public:
                     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
                     int c = d.cmd;
                     auto oc = onCommand;
-                    auto ot = onTexture;
+                    auto ot = onPaint;
                     if (c >= 0) QObject::connect(b, &QAbstractButton::clicked, this, [oc, c] { oc(c); });
                     else QObject::connect(b, &QAbstractButton::clicked, this, [ot] { ot(); });
                     entries.push_back({d, b, mode == 0 && inRow == 3});
@@ -1944,7 +1926,7 @@ public:
         }
         v->addWidget(shapeBox);
         section("Measurement Buddies", kEntityTools, 2);
-        section("Model Tools", kModelTools, 3);
+        section("Model Tools", kModelTools, int(std::size(kModelTools)));
         section("Selection Options", kSelectionOptions, 3);
         v->addStretch(1);
         resizeButtons();
@@ -1961,8 +1943,8 @@ public:
         setLayoutMode(mode);
     }
 
-    void sync(int tool, int bisectMode, bool hammer, bool grey, bool textureOpen) {
-        lastSync = [this, tool, bisectMode, hammer, grey, textureOpen] { sync(tool, bisectMode, hammer, grey, textureOpen); };
+    void sync(int tool, int bisectMode, bool grey) {
+        lastSync = [this, tool, bisectMode, grey] { sync(tool, bisectMode, grey); };
         int opts[4] = {0, 1, 1, 0};
         bonk_selection_options(opts);
         if (shapeBox) shapeBox->setVisible(tool == 1);
@@ -1988,7 +1970,7 @@ public:
         for (Entry &e : entries) {
             ToolButton *b = e.button;
             const ToolDef &d = e.def;
-            b->active = d.tool >= 0 ? d.tool == tool : textureOpen;
+            b->active = d.tool == tool;
             if (d.cmd == CMD_TOOL_MANNEQUIN || d.cmd == CMD_TOOL_CAR) b->active = tool == 4 && bonk_place_kind() == (d.cmd == CMD_TOOL_CAR);
             if (d.cmd == CMD_TOOL_SELECT) b->active = tool == 0 && bonk_sel_box_mode() == 0;
             if (d.cmd == CMD_TOOL_VERTEX) b->active = tool == 2 && !bonk_vertex_pick();
@@ -1997,7 +1979,7 @@ public:
                 QString tip = QString::fromUtf8(d.name);
                 if (d.cmd == CMD_IGNORE_GROUPS) {
                     b->active = opts[0];
-                    tip += QStringLiteral(" (Ctrl+W)");
+                    tip += QStringLiteral(" (I or Ctrl+W)");
                 } else if (d.cmd == CMD_TOGGLE_BOX_TOUCH) {
                     b->active = opts[1];
                     b->iconName = QString::fromLatin1(opts[1] ? "box-touch" : "box-inside");
@@ -2013,22 +1995,22 @@ public:
                 b->update();
                 continue;
             }
-            b->badge = QString::fromUtf8(hammer ? d.hkey : d.key);
-            QString keys;
-            if (d.cmd == -1) keys = hammer ? QStringLiteral("T or Shift+A") : QStringLiteral("T");
-            else if (*d.key) keys = hammer && QString::fromUtf8(d.hkey) != QString::fromUtf8(d.key)
-                                    ? QStringLiteral("%1 or Shift+%2").arg(QString::fromUtf8(d.key), QString::fromUtf8(d.hkey))
-                                    : QString::fromUtf8(d.key);
+            b->badge = QString::fromUtf8(d.key);
+            // the tool's letter, and the number key that does the same
+            static const char *digits[7] = {"1", "2", "3", "4", "", "5", "6"};
+            QString keys = QString::fromUtf8(d.key);
+            if (*d.key && d.tool >= 0 && d.tool < 7 && *digits[d.tool] && keys != QLatin1String(digits[d.tool]))
+                keys += QStringLiteral(" or ") + QString::fromUtf8(digits[d.tool]);
             QString tip = keys.isEmpty() ? QString::fromUtf8(d.name) : QStringLiteral("%1 (%2)").arg(QString::fromUtf8(d.name), keys);
+            if (d.cmd == CMD_TOOL_VERTEX) tip += QStringLiteral("\nPress again (or click again): vertex select on / off");
             if (d.cmd == CMD_TOOL_BISECT) {
-                tip = QStringLiteral("%1 (%2 or B)").arg(QString::fromUtf8(d.name), keys);
                 static const char *icons[3] = {"bisect-split", "bisect-delete", "bisect-delete-larger"};
                 static const char *labels[3] = {"Bisect", "Bisect ✕", "Bisect ✕✕"};
                 static const char *modes[3] = {"Split", "Split & Delete (smaller side)", "Split & Delete (larger side)"};
                 const int m = std::clamp(bisectMode, 0, 2);
                 b->iconName = QString::fromUtf8(icons[m]);
                 b->label = QString::fromUtf8(labels[m]);
-                tip += QStringLiteral("\nMode: %1. Click again (or press 4 / B) for %2.\nF flips a pending cut.")
+                tip += QStringLiteral("\nMode: %1. Click again (or press B / 4) for %2.\nF flips a pending cut.")
                            .arg(QString::fromUtf8(modes[m]), QString::fromUtf8(modes[(m + 1) % 3]));
             }
             b->setToolTip(tip + QStringLiteral("\n(Right-click the panel: Icons / List / Compact List)"));
@@ -2044,7 +2026,7 @@ protected:
 
 private:
     std::function<void(int)> onCommand;
-    std::function<void()> onTexture;
+    std::function<void()> onPaint;
     std::function<void()> lastSync;
     int mode = 0;
     ToolButton *vertexPick = nullptr;
@@ -5190,7 +5172,7 @@ public:
     Viewport *views[4];
     QLabel *status;
     QAction *toolSelect, *toolBlock, *toolVertex, *toolBisect, *toolMannequin, *toolOrigin, *toolFace;
-    QAction *texAction = nullptr, *showMannequins = nullptr, *ignoreGroupsAct = nullptr, *nodraw2dAct = nullptr, *edges3dAct = nullptr;
+    QAction *showMannequins = nullptr, *ignoreGroupsAct = nullptr, *nodraw2dAct = nullptr, *edges3dAct = nullptr;
     QAction *lookGhost = nullptr, *lookSolid = nullptr;
     QAction *importVmfAct = nullptr, *savePrefabAct = nullptr, *lookMenuAct = nullptr;
     bool modeApplying = false;     // applyMode() is running
@@ -5920,7 +5902,13 @@ public:
     }
 
     void command(int c) {
+        if (c == CMD_TOOL_VERTEX && !prefs.advanced && bonk_tool() == 2) return; // Simple mode has no vertex select to cycle to
+        if (c == CMD_TOOL_ORIGIN && !prefs.advanced) { // O / 5: the Origin tool is Advanced only
+            statusBar()->showMessage(QStringLiteral("The Origin tool is in Advanced mode (Settings → Editing)"), 3000);
+            return;
+        }
         handle(bonk_command(c));
+        if (c == CMD_TOOL_FACE && bonk_tool() == 6) showPicker(); // Paint brings its palette
         if (c == CMD_TOGGLE_SEL_BOX_MODE && bonk_sel_box_mode() != 0) {
             prefs.selBoxWait = bonk_sel_box_mode() == 2; // the same choice as Settings → Editing
             prefs.save();
@@ -5937,7 +5925,30 @@ public:
         }
     }
 
-    /// T: show the Texture Picker (or bring its tab to the front); hide it if it's already in view.
+    /// Show the Texture Picker, bringing its tab to the front.
+    void showPicker() {
+        if (!pickerDock || bonk_editing_collision()) return;
+        pickerDock->show();
+        pickerDock->raise();
+    }
+
+    /// P / 6 / the Paint button: the Paint tool with the Texture Picker in view.
+    /// Pressed again while both are up, it puts the picker away (Paint stays).
+    void paintTool() {
+        if (bonk_editing_collision()) {
+            statusBar()->showMessage(QStringLiteral("Paint is off while you edit collision"), 3000);
+            syncTool();
+            return;
+        }
+        if (bonk_tool() == 6 && pickerDock->isVisible() && !pickerDock->visibleRegion().isEmpty()) {
+            pickerDock->hide();
+            syncTool();
+            return;
+        }
+        command(CMD_TOOL_FACE); // shows the picker
+    }
+
+    /// Show the Texture Picker (or bring its tab to the front); hide it if it's already in view.
     void toggleTexture() {
         if (!pickerDock->isVisible()) {
             pickerDock->show();
@@ -5968,7 +5979,7 @@ public:
         modeApplying = true;
         const bool adv = prefs.advanced, coll = bonk_editing_collision();
         QSet<QString> hide;
-        if (coll) hide << QStringLiteral("face") << QStringLiteral("texture");
+        if (coll) hide << QStringLiteral("face");
         if (!adv) hide << QStringLiteral("origin") << QStringLiteral("axis-lock") << QStringLiteral("box-touch") << QStringLiteral("vertex-pick");
         int t = bonk_tool();
         if ((coll && t == 6) || (!adv && t == 5)) handle(bonk_command(CMD_TOOL_SELECT)); // Paint / Origin → Select
@@ -6050,7 +6061,7 @@ public:
             lookSolid->setChecked(prefs.collisionSolid);
         }
         if (layers) layers->syncCollisionLook(prefs.collisionSolid);
-        if (panel) panel->sync(t, bmode, prefs.hammerKeys, prefs.greyTools, pickerDock && pickerDock->isVisible());
+        if (panel) panel->sync(t, bmode, prefs.greyTools);
         if (picker) picker->setTool(t);
         if (prefs.rememberBisect && bmode != prefs.bisectMode) {
             prefs.bisectMode = bmode;
@@ -6058,22 +6069,20 @@ public:
         }
     }
 
-    /// Tool shortcuts: 1–4 always; Shift+B/V/X too with Hammer-style keys
-    /// (Shift+S is handled in the 2D views so it can share S with sizing).
+    /// Tool shortcuts: a letter each, and the number keys 1–6.
     void applyToolKeys() {
-        auto keys = [this](QAction *a, int digit, int hammer) {
-            QList<QKeySequence> ks{QKeySequence(digit)};
-            if (prefs.hammerKeys && hammer) ks << QKeySequence(Qt::SHIFT | hammer);
+        auto keys = [](QAction *a, int digit, int letter) {
+            QList<QKeySequence> ks;
+            if (letter) ks << QKeySequence(letter);
+            ks << QKeySequence(digit);
             a->setShortcuts(ks);
         };
-        keys(toolSelect, Qt::Key_1, 0);
-        keys(toolBlock, Qt::Key_2, Qt::Key_B);
+        keys(toolSelect, Qt::Key_1, 0); // Esc also deselects and comes back here
+        keys(toolBlock, Qt::Key_2, Qt::Key_N);
         keys(toolVertex, Qt::Key_3, Qt::Key_V);
-        keys(toolBisect, Qt::Key_4, Qt::Key_X);
-        toolBisect->setShortcuts(toolBisect->shortcuts() << QKeySequence(Qt::Key_B)); // B for Bisect, same as 4
-        keys(toolOrigin, Qt::Key_5, 0);
-        keys(toolFace, Qt::Key_6, 0);
-        keys(texAction, Qt::Key_T, Qt::Key_A);
+        keys(toolBisect, Qt::Key_4, Qt::Key_B);
+        keys(toolOrigin, Qt::Key_5, Qt::Key_O);
+        keys(toolFace, Qt::Key_6, Qt::Key_P);
     }
 
     void setCapture(bool on) {
@@ -6348,7 +6357,6 @@ public:
     }
 
     GuideWindow *guide = nullptr;
-    bool guideHammer = false;
 
     /// The guide page for what you're doing right now.
     QString contextPage() const {
@@ -6368,11 +6376,7 @@ public:
     void openGuide(const QString &page) {
         if (!guide) {
             guide = new GuideWindow(this);
-            guide->build(prefs.hammerKeys);
-            guideHammer = prefs.hammerKeys;
-        } else if (guideHammer != prefs.hammerKeys) {
-            guide->build(prefs.hammerKeys);
-            guideHammer = prefs.hammerKeys;
+            guide->build();
         }
         guide->showPage(page);
     }
@@ -7878,7 +7882,7 @@ public:
             }
             QByteArray kb = key.toUtf8();
             bonk_set_current_material(kb.constData());
-            if (prefs.swatchSwitchesTool && bonk_tool() != 6) command(CMD_TOOL_FACE);
+            if (bonk_tool() != 6) command(CMD_TOOL_FACE);
             picker->enter(QStringLiteral("colors"));
             statusBar()->showMessage(QStringLiteral("Color %1 is ready: right-click faces to paint it").arg(key), 5000);
             handle(F_TOOL);
@@ -8083,7 +8087,6 @@ public:
             prefs.apply();
             library.askResize = prefs.askResize;
             picker->applyOnClick = prefs.applyOnClick;
-            picker->switchOnClick = prefs.swatchSwitchesTool;
             if (panel && panel->layoutMode() != prefs.toolLayout) panel->setLayoutMode(prefs.toolLayout);
             if (budget) {
                 budget->limits = BudgetLimits{prefs.budTris, prefs.budVerts, prefs.budMats, prefs.budPieces};
@@ -8356,13 +8359,13 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         e->accept();
         return;
     }
-    // A in a 2D view: Axis Lock on / off
-    if (id != 0 && e->key() == Qt::Key_A && !e->isAutoRepeat() && (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) == 0
+    // Shift+A in a 2D view: Axis Lock on / off (in the 3D view Shift+A flies)
+    if (id != 0 && e->key() == Qt::Key_A && !e->isAutoRepeat() && (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) == Qt::ShiftModifier
         && !mw->captured && mw->prefs.advanced) {
         mw->command(CMD_TOGGLE_AXIS_LOCK);
         int o[4] = {0, 1, 1, 0};
         bonk_selection_options(o);
-        mw->statusBar()->showMessage(o[2] ? QStringLiteral("Axis Lock on (A)") : QStringLiteral("Axis Lock off (A)"), 3000);
+        mw->statusBar()->showMessage(o[2] ? QStringLiteral("Axis Lock on (Shift+A)") : QStringLiteral("Axis Lock off (Shift+A)"), 3000);
         e->accept();
         return;
     }
@@ -8420,7 +8423,7 @@ MainWindow::MainWindow() {
 
     // Panels are docks: drag a title bar to another edge, stack them as tabs,
     // or float them. Window → Reset Layout puts them back.
-    panel = new ToolPanel([this](int c) { command(c); }, [this] { toggleTexture(); }, prefs.toolLayout);
+    panel = new ToolPanel([this](int c) { command(c); }, [this] { paintTool(); }, prefs.toolLayout);
     panel->repaint = [this](unsigned f) { handle(f); };
     panel->layoutChosen = [this](int m) {
         prefs.toolLayout = m;
@@ -8441,7 +8444,6 @@ MainWindow::MainWindow() {
     picker->otherModelKeys = [this] { return otherModelKeys(); };
     picker->propertiesReq = [this](const QString &key) { materialProperties(key); };
     picker->fileReq = [this](const QString &op, const QStringList &keys, const QString &arg) { textureFileOp(op, keys, arg); };
-    picker->switchOnClick = prefs.swatchSwitchesTool;
     library.stale = [this](const QStringList &keys) { picker->showStale(keys); };
     picker->applyOnClick = prefs.applyOnClick;
     library.changed = [this] {
@@ -8594,7 +8596,9 @@ MainWindow::MainWindow() {
         ->setToolTip(QStringLiteral("One convex brush from the selection (hull, or exact only: Settings → Editing)"));
     act(edit, QStringLiteral("Join Brushes (&Hull)"), QKeySequence(), CMD_JOIN_HULL);
     act(edit, QStringLiteral("Join Brushes (E&xact Only)"), QKeySequence(), CMD_JOIN_EXACT);
-    ignoreGroupsAct = act(edit, QStringLiteral("&Ignore Groups"), QKeySequence(Qt::CTRL | Qt::Key_W), CMD_IGNORE_GROUPS);
+    ignoreGroupsAct = act(edit, QStringLiteral("&Ignore Groups"), QKeySequence(Qt::Key_I), CMD_IGNORE_GROUPS);
+    ignoreGroupsAct->setShortcuts({QKeySequence(Qt::Key_I), QKeySequence(Qt::CTRL | Qt::Key_W)});
+    act(edit, QStringLiteral("&Box Select (again: instant / select + Enter)"), QKeySequence(Qt::SHIFT | Qt::Key_B), CMD_TOGGLE_SEL_BOX_MODE);
     ignoreGroupsAct->setCheckable(true);
     edit->addSeparator();
     act(edit, QStringLiteral("&Deselect (D in a 2D view)"), QKeySequence(Qt::CTRL | Qt::Key_D), CMD_DESELECT);
@@ -8691,8 +8695,7 @@ MainWindow::MainWindow() {
     act(tools, QStringLiteral("Place &Car (HL2 jeep size)"), QKeySequence(), CMD_TOOL_CAR);
     tools->addSeparator();
     toolOrigin = act(tools, QStringLiteral("&Origin Tool"), QKeySequence(), CMD_TOOL_ORIGIN);
-    toolFace = act(tools, QStringLiteral("&Face Select && Paint Tool"), QKeySequence(), CMD_TOOL_FACE);
-    texAction = fn(tools, QStringLiteral("&Texture Picker"), QKeySequence(), [this] { toggleTexture(); });
+    toolFace = fn(tools, QStringLiteral("&Paint Tool (with the Texture Picker)"), QKeySequence(), [this] { paintTool(); });
     act(tools, QStringLiteral("Origin to Selection &Bottom-Center"), QKeySequence(), CMD_ORIGIN_TO_SEL_BOTTOM);
     act(tools, QStringLiteral("Origin to Selection Ce&ntre"), QKeySequence(), CMD_ORIGIN_TO_SEL_CENTER);
     tools->addSeparator();
