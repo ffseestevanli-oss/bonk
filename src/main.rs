@@ -278,7 +278,7 @@ pub extern "C" fn bonk_is_dirty() -> c_int {
 
 /// Apply preferences from the Settings dialog.
 #[no_mangle]
-pub extern "C" fn bonk_set_config(nudge: c_int, swap_alt: c_int, grid_intensity: f32, r: f32, g: f32, b: f32, rot_snap: f32, hammer_keys: c_int) {
+pub extern "C" fn bonk_set_config(nudge: c_int, swap_alt: c_int, grid_intensity: f32, r: f32, g: f32, b: f32, rot_snap: f32) {
     with_ed(|ed| {
         ed.cfg = editor::Config {
             nudge: nudge != 0,
@@ -286,7 +286,6 @@ pub extern "C" fn bonk_set_config(nudge: c_int, swap_alt: c_int, grid_intensity:
             grid_intensity: grid_intensity.clamp(0.0, 2.0),
             bg: [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)],
             rot_snap: rot_snap.clamp(1.0, 90.0),
-            hammer_keys: hammer_keys != 0,
         };
     });
 }

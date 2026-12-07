@@ -119,13 +119,11 @@ pub struct Config {
     pub bg: [f32; 3],
     /// Rotation snap step in degrees
     pub rot_snap: f32,
-    /// Hammer-style tool keys (Shift+S/B/V/X) are enabled
-    pub hammer_keys: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { nudge: true, swap_alt: false, grid_intensity: 1.0, bg: [0.0, 0.0, 0.0], rot_snap: 15.0, hammer_keys: false }
+        Config { nudge: true, swap_alt: false, grid_intensity: 1.0, bg: [0.0, 0.0, 0.0], rot_snap: 15.0 }
     }
 }
 
@@ -240,7 +238,6 @@ struct SHold {
     /// (it doesn't have to be over the brush: outside grabs the nearest side)
     over: bool,
     used: SUse,
-    shift_at_press: bool,
 }
 
 /// The pieces a pending bisect cut would produce.
@@ -1962,7 +1959,7 @@ impl Editor {
     pub fn material_target_desc(&self) -> String {
         let t = self.material_targets();
         if t.is_empty() {
-            return "Nothing selected: pick faces with Face Select & Paint (6), or select brushes".into();
+            return "Nothing selected: pick faces with Paint (P), or select brushes".into();
         }
         if self.tool == Tool::Face && !self.fsel.is_empty() {
             return format!("{} selected face{}", t.len(), if t.len() == 1 { "" } else { "s" });
@@ -4233,7 +4230,7 @@ impl Editor {
             Some((hid, x, y)) if hid == id => ((x, y), self.size_target().is_some()),
             _ => ((0.0, 0.0), false),
         };
-        self.s_hold = Some(SHold { view: id, start, over, used: SUse::Nothing, shift_at_press: self.shift });
+        self.s_hold = Some(SHold { view: id, start, over, used: SUse::Nothing });
         if self.size_target().is_some() {
             self.message = Some("Sizing: arrows move the top/left edges (Shift: bottom/right), or move the mouse".into());
             return flags::ALL;
@@ -4242,15 +4239,13 @@ impl Editor {
     }
 
     fn end_s_hold(&mut self) -> u32 {
-        let Some(hold) = self.s_hold.take() else { return 0 };
+        if self.s_hold.take().is_none() {
+            return 0;
+        }
         if matches!(self.drag, Some(Drag::SSize { .. })) {
             self.drag = None;
         }
         self.message = None;
-        // Hammer-style keys: a plain Shift+S tap (no sizing) switches to the Selection tool.
-        if self.cfg.hammer_keys && hold.shift_at_press && hold.used == SUse::Nothing {
-            return self.command(cmd::TOOL_SELECT);
-        }
         flags::ALL
     }
 
@@ -4477,30 +4472,22 @@ impl Editor {
             self.message = None;
             return flags::ALL;
         }
-        if self.sel_box.take().is_some() {
-            return flags::ALL;
+        // Nothing in progress: one press drops any pending box or cut, deselects
+        // (one undo step, as D does) and goes back to the Select tool.
+        let pending = self.sel_box.take().is_some() | self.block_box.take().is_some() | self.bisect_line.take().is_some();
+        let had = !self.doc.selection.is_empty() || !self.fsel.is_empty() || !self.vsel.is_empty();
+        if !self.doc.selection.is_empty() || !self.fsel.is_empty() {
+            self.doc.checkpoint();
         }
-        if self.block_box.take().is_some() {
-            return flags::ALL;
+        self.doc.selection.clear();
+        self.fsel.clear();
+        self.src_face = None;
+        self.vsel.clear();
+        let mut out = if pending || had { flags::ALL | flags::TOOL } else { 0 };
+        if self.tool != Tool::Select {
+            out |= self.command(cmd::TOOL_SELECT);
         }
-        if self.bisect_line.take().is_some() {
-            return flags::ALL;
-        }
-        if self.tool == Tool::Vertex && !self.vsel.is_empty() {
-            self.vsel.clear();
-            return flags::ALL;
-        }
-        if self.tool == Tool::Face && !self.fsel.is_empty() {
-            self.fsel.clear();
-            self.src_face = None;
-            return flags::ALL | flags::TOOL;
-        }
-        if !self.doc.selection.is_empty() {
-            self.doc.selection.clear();
-            self.vsel.clear();
-            return flags::ALL;
-        }
-        0
+        out
     }
 
     pub fn release_keys(&mut self) {
@@ -4661,6 +4648,10 @@ impl Editor {
     // ------------------------------------------------------------------ commands
 
     pub fn command(&mut self, c: i32) -> u32 {
+        // Shift+B, Shift+A…: a Shift that went to a shortcut isn't a clone
+        if matches!(self.shift_hold, Some((_, _, false))) {
+            self.shift_hold = None;
+        }
         if self.live_box_up() && matches!(c, cmd::DELETE | cmd::MIRROR_H | cmd::MIRROR_V | cmd::HIDE_TOGGLE | cmd::GROUP | cmd::UNGROUP | cmd::QUANTIZE) {
             self.sel_box = None;
         }
@@ -4860,6 +4851,10 @@ impl Editor {
             }
             cmd::GRID_SMALLER => self.grid = (self.grid * 0.5).max(1.0),
             cmd::GRID_LARGER => self.grid = (self.grid * 2.0).min(512.0),
+            cmd::TOOL_VERTEX if self.tool == Tool::Vertex => {
+                // Already active: handles ↔ vertex select (as Bisect cycles its modes)
+                return self.command(cmd::TOGGLE_VERTEX_PICK);
+            }
             cmd::TOOL_BISECT if self.tool == Tool::Bisect => {
                 // Already active: Split → Split & Delete (smaller) → Split & Delete (larger) → Split
                 let (d, l) = match (self.bisect_delete, self.bisect_larger) {
@@ -5752,6 +5747,11 @@ mod tests {
         e.grid = 16.0;
         e.key(1, key::ESCAPE, true, 0, false);
         assert!(e.bisect_line.is_none());
+        // Esc also deselected and went back to Select
+        assert!(e.doc.selection.is_empty());
+        assert_eq!(e.tool, Tool::Select);
+        e.doc.selection = vec![id];
+        e.command(cmd::TOOL_BISECT);
         // diagonal corner-to-corner cut: two wedges
         drag!(e, 1, sp(&e, 1, 0.0, 0.0), sp(&e, 1, 64.0, 64.0), 0);
         e.key(1, key::RETURN, true, 0, false);
@@ -5764,9 +5764,39 @@ mod tests {
         assert!(e.message.as_deref().unwrap().contains("doesn't pass"));
         // a plain click in the bisect tool selects a brush
         e.key(1, key::ESCAPE, true, 0, false);
-        e.doc.selection.clear();
+        e.command(cmd::TOOL_BISECT);
         click!(e, 1, sp(&e, 1, 10.0, 50.0), 0);
         assert_eq!(e.doc.selection.len(), 1);
+    }
+
+    #[test]
+    fn escape_deselects_and_goes_back_to_select() {
+        let mut e = editor();
+        let id = e.doc.add_brush(v3(0.0, 0.0, 0.0), v3(64.0, 64.0, 64.0));
+        e.doc.selection = vec![id];
+        e.command(cmd::TOOL_VERTEX);
+        let f = e.key(1, key::ESCAPE, true, 0, false);
+        assert!(e.doc.selection.is_empty());
+        assert_eq!(e.tool, Tool::Select);
+        assert!(f & flags::TOOL != 0);
+        // one undo step brings the selection back
+        e.command(cmd::UNDO);
+        assert_eq!(e.doc.selection, vec![id]);
+        // in Select with nothing selected: nothing to do
+        e.doc.selection.clear();
+        e.command(cmd::TOOL_SELECT);
+        assert_eq!(e.key(1, key::ESCAPE, true, 0, false), 0);
+    }
+
+    #[test]
+    fn vertex_again_cycles_handles_and_vertex_select() {
+        let mut e = editor();
+        e.command(cmd::TOOL_VERTEX);
+        assert!(!e.vertex_pick);
+        e.command(cmd::TOOL_VERTEX);
+        assert!(e.vertex_pick && e.tool == Tool::Vertex);
+        e.command(cmd::TOOL_VERTEX);
+        assert!(!e.vertex_pick);
     }
 
     #[test]
@@ -5816,32 +5846,6 @@ mod tests {
         let p3 = e.cam.pos;
         e.fly(1.0);
         assert!(((e.cam.pos - p3).len() - 100.0).abs() < 0.5, "a new move starts slow again");
-    }
-
-    #[test]
-    fn hammer_keys_shift_s_tap_selects_tool_but_sizing_does_not() {
-        let mut e = editor();
-        let id = e.doc.add_brush(v3(0.0, 0.0, 0.0), v3(64.0, 64.0, 64.0));
-        e.doc.selection = vec![id];
-        e.command(cmd::TOOL_BLOCK);
-        // default keys: Shift+S tap does nothing special
-        e.key(1, key::SHIFT, true, mods::SHIFT, false);
-        e.key(1, key::S, true, mods::SHIFT, false);
-        e.key(1, key::S, false, mods::SHIFT, false);
-        assert_eq!(e.tool, Tool::Block);
-        // Hammer keys: a tap switches to Selection…
-        e.cfg.hammer_keys = true;
-        e.key(1, key::S, true, mods::SHIFT, false);
-        let f = e.key(1, key::S, false, mods::SHIFT, false);
-        assert_eq!(e.tool, Tool::Select);
-        assert!(f & flags::TOOL != 0);
-        // …but Shift+S used for sizing does not
-        e.command(cmd::TOOL_BLOCK);
-        e.key(1, key::S, true, mods::SHIFT, false);
-        e.key(1, key::DOWN, true, mods::SHIFT, false);
-        e.key(1, key::S, false, mods::SHIFT, false);
-        assert_eq!(e.tool, Tool::Block);
-        assert_eq!(e.doc.brush(id).unwrap().bounds().0.y, -16.0);
     }
 
     #[test]
