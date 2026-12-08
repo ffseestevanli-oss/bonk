@@ -236,6 +236,7 @@ fn quad2(buf: &mut Vec<f32>, h0: f32, v0: f32, h1: f32, v1: f32, c: [f32; 4]) {
 
 /// A line drawn as a quad, `w` world units wide (core-profile GL has no wide lines).
 fn thick2(buf: &mut Vec<f32>, a: (f32, f32), b: (f32, f32), w: f32, c: [f32; 4]) {
+    let c = vivid(c);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let l = (dx * dx + dy * dy).sqrt().max(1e-6);
     let (nx, ny) = (-dy / l * w * 0.5, dx / l * w * 0.5);
@@ -539,23 +540,21 @@ impl Renderer {
         while step * v.zoom < 4.0 {
             step *= 2.0;
         }
-        // Grid colors are the background pushed toward a contrasting color;
-        // the intensity setting scales how far.
+        // Grid colors: every level its own saturated hue, never darker than
+        // VIVID_MIN_V (no grays, no dark lines); the intensity setting brightens
+        // them from there.
         let k = ed.cfg.grid_intensity;
         let con = ed.cfg.contrast();
-        let toward = |t: [f32; 3], amt: f32| -> [f32; 4] {
-            let a = amt.clamp(0.0, 1.0);
-            [bg[0] + (t[0] - bg[0]) * a, bg[1] + (t[1] - bg[1]) * a, bg[2] + (t[2] - bg[2]) * a, 1.0]
-        };
+        let lift = |amt: f32| VIVID_MIN_V + (1.0 - VIVID_MIN_V) * (amt * k).clamp(0.0, 1.0);
         let grid_col = |c: f32| -> [f32; 4] {
             if c.abs() < 1e-3 {
-                toward([0.20, 0.62, 0.75], 0.65 * k.min(1.4))
+                hsv(190.0, 0.85, lift(0.9)) // the axes: cyan
             } else if (c / 1024.0).fract().abs() < 1e-6 {
-                toward([0.80, 0.42, 0.25], 0.45 * k)
+                hsv(22.0, 0.75, lift(0.6)) // every 1024: orange
             } else if (c / 64.0).fract().abs() < 1e-6 && step < 64.0 {
-                toward(con, 0.28 * k)
+                hsv(212.0, 0.70, lift(0.3)) // every 64: blue
             } else {
-                toward(con, 0.15 * k)
+                hsv(228.0, VIVID_MIN_S, lift(0.0)) // the fine grid: soft indigo
             }
         };
         let mut i = (l / step).floor() as i64;
@@ -577,11 +576,11 @@ impl Renderer {
         if ed.show_tc_grid {
             let o = ed.active_origin();
             let reach = TC_CELL * TC_GRID_CELLS;
-            // opaque, mixed toward the background: crossing see-through lines would blend twice
-            let a: f32 = if light { 1.6 } else { 1.0 };
+            // opaque, full colors: the cells strong, the fine squares softer but still vivid
             let tc = if light { [0.10, 0.35, 0.80] } else { TC_GRID_COL };
-            let cell_c = toward(tc, (0.6 * a).min(1.0));
-            let fine_c = toward(tc, (0.3 * a).min(1.0));
+            let cell_c = rgb(tc, 1.0);
+            let (tch, _, _) = to_hsv(tc);
+            let fine_c = hsv(tch, 0.6, 0.78);
             if v.kind == ViewKind::Top {
                 let (oh, ov) = (o.get(ha), o.get(va));
                 let step = if TC_FINE * v.zoom >= 5.0 { TC_FINE } else { TC_CELL };
@@ -916,6 +915,9 @@ impl Renderer {
             }
         }
 
+        // No line in a 2D view is drawn dark or neutral: colors only (see `vivid`)
+        vivid_lines(&mut f.lines);
+        vivid_lines(&mut f.overlay);
         self.draw_flat(&mvp, &f.lines, gl::LINES);
         self.draw_flat_s(&mvp, &stripes, gl::TRIANGLES, true);
         self.draw_flat(&mvp, &fills, gl::TRIANGLES);
@@ -1420,6 +1422,69 @@ fn bisect_tint(delete_mode: bool, doomed_side: bool, contrast: [f32; 3]) -> Opti
     })
 }
 
+/// Darkest a 2D-view line may be: HSV value 155 of 255.
+const VIVID_MIN_V: f32 = 155.0 / 255.0;
+/// Least saturation a 2D-view line may have: below this it reads as gray or white.
+const VIVID_MIN_S: f32 = 0.5;
+/// The hue a neutral (gray, white or black) line takes on: sky blue.
+const VIVID_NEUTRAL_HUE: f32 = 200.0;
+
+/// An opaque color from hue (degrees), saturation and value (0..1).
+fn hsv(h: f32, s: f32, v: f32) -> [f32; 4] {
+    let h = h.rem_euclid(360.0) / 60.0;
+    let c = v * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    [r + m, g + m, b + m, 1.0]
+}
+
+/// (hue in degrees, saturation, value) of a color.
+fn to_hsv(c: [f32; 3]) -> (f32, f32, f32) {
+    let mx = c[0].max(c[1]).max(c[2]);
+    let mn = c[0].min(c[1]).min(c[2]);
+    let d = mx - mn;
+    let h = if d < 1e-6 {
+        0.0
+    } else if mx == c[0] {
+        60.0 * ((c[1] - c[2]) / d).rem_euclid(6.0)
+    } else if mx == c[1] {
+        60.0 * ((c[2] - c[0]) / d + 2.0)
+    } else {
+        60.0 * ((c[0] - c[1]) / d + 4.0)
+    };
+    (h, if mx > 1e-6 { d / mx } else { 0.0 }, mx)
+}
+
+/// A 2D-view line color that is never dark or neutral: saturation at least
+/// VIVID_MIN_S and value at least VIVID_MIN_V, keeping the hue (a gray, white or
+/// black line turns sky blue). Lines are drawn opaque, since a see-through line
+/// over the background is a dark line on screen: a faded line (a ghost, a hull
+/// box) is drawn dimmer instead, but never below the floor.
+fn vivid(c: [f32; 4]) -> [f32; 4] {
+    let (h, s, v) = to_hsv([c[0], c[1], c[2]]);
+    let h = if s < 0.05 { VIVID_NEUTRAL_HUE } else { h };
+    let s = s.max(VIVID_MIN_S);
+    let v = v.clamp(VIVID_MIN_V, 1.0);
+    let v = VIVID_MIN_V + (v - VIVID_MIN_V) * c[3].clamp(0.0, 1.0);
+    hsv(h, s, v)
+}
+
+/// `vivid` on every vertex color of a position+color line buffer.
+fn vivid_lines(buf: &mut [f32]) {
+    for vx in buf.chunks_exact_mut(7) {
+        let c = vivid([vx[3], vx[4], vx[5], vx[6]]);
+        vx[3..7].copy_from_slice(&c);
+    }
+}
+
 fn luma(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
@@ -1525,6 +1590,36 @@ unsafe fn program(g: &Gl, vs: &str, fs: &str) -> Result<Prog, String> {
         (g.GetUniformLocation)(p, c.as_ptr())
     };
     Ok(Prog { id: p, mvp: loc("u_mvp"), stripes: loc("u_stripes"), use_tex: loc("u_use_tex"), tex: loc("u_tex"), alpha: loc("u_alpha"), nd: loc("u_nd"), nd_col: loc("u_nd_col"), nd_flow: loc("u_nd_flow"), anim: loc("u_anim"), pulse: loc("u_pulse") })
+}
+
+#[cfg(test)]
+mod vivid_tests {
+    use super::{to_hsv, vivid, VIVID_MIN_S, VIVID_MIN_V};
+
+    #[test]
+    fn lines_are_never_dark_or_neutral() {
+        let samples = [
+            [0.0f32, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+            [0.5, 0.5, 0.5, 1.0],
+            [0.15, 0.15, 0.15, 1.0],
+            [0.05, 0.02, 0.0, 1.0],
+            [0.55, 0.64, 0.88, 0.3],
+            [0.0, 0.0, 1.0, 0.0],
+            [1.0, 0.15, 0.15, 1.0],
+            [0.8, 0.42, 0.25, 0.45],
+        ];
+        for c in samples {
+            let o = vivid(c);
+            let (_, s, v) = to_hsv([o[0], o[1], o[2]]);
+            assert!(v >= VIVID_MIN_V - 1e-4, "{c:?} gave {o:?} (value {v})");
+            assert!(s >= VIVID_MIN_S - 1e-4, "{c:?} gave {o:?} (saturation {s})");
+            assert_eq!(o[3], 1.0);
+        }
+        // a color that is already vivid keeps its look
+        let red = vivid([1.0, 0.15, 0.15, 1.0]);
+        assert!((red[0] - 1.0).abs() < 1e-4 && (red[1] - 0.15).abs() < 1e-4);
+    }
 }
 
 #[cfg(test)]
